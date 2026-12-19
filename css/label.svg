@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+ <defs>
+  <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#5628aa"/><stop offset=".48" stop-color="#d197fa"/><stop offset=".6" stop-color="#ffd6e9"/><stop offset="1" stop-color="#442379"/></linearGradient>
+  <filter id="grain"><feTurbulence baseFrequency=".7" numOctaves="3"/></filter>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h200v200H0z"/>
+ <circle cx="110" cy="69" r="32" fill="#fff2fb"/>
+ <path fill="#9a5bd0" d="M0 80l32-18 17 10 5-1 16 11 17-6 28 12 38-34 7 3 12-10 28 21v53H0"/>
+ <path fill="#633497" d="M0 52l18 13 8-1 30 20 9 1 32 19 42-19 6-7 11 2 44-32v64H0"/>
+ <path fill="#412262" d="M0 73l27 10 22 17 29 10H0M200 65l-17 13-21 7-25 16-28 9h91"/>
+ <path stroke="#fbdcfc" stroke-width="2" d="M71 114h65m-58 5h40m-23 6h33m-49 5h31m-15 6h25m-18 6h17m-30 5h16"/>
+ <path fill="#24123e" d="M0 93l35 18 2 7 29 6-26 5 35 13 10 11 15 3 42-19 7-10 51-18v91H0"/>
+ <path fill="#10091e" d="M0 118l53 24 33 31 44-8 70-41v76H0"/>
+ <path filter="url(#grain)" opacity=".32" d="M0 0h200v200H0z"/>
+</svg>

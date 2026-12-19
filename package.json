@@ -1,0 +1,23 @@
+{
+  "name": "lado-player",
+  "private": true,
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "dev": "vite",
+    "test:ui": "node tests/ui.mjs",
+    "test": "npm run build && node --test tests/audio.test.cjs && python -m unittest discover -s tests"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zustand": "^5.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5",
+    "typescript": "^5",
+    "vite": "^7",
+    "playwright-core": "^1.60.0"
+  }
+}

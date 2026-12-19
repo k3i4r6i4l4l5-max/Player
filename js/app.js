@@ -1,0 +1,1561 @@
+import {showToast, useSearch} from '../src/LibraryFeedback'
+import {usePlayer} from '../src/player'
+export async function bindLibrary(audioEngine) {
+  const byId = id => document.getElementById(id);
+  const library = new window.LibraryStore(audioEngine);
+  const appContainer = document.querySelector('.app-container');
+  const appSidebar = byId('app-sidebar');
+  const sidebarToggle = byId('btn-header-sidebar-toggle');
+  const sidebarTabs = document.querySelectorAll('.sidebar-tab-btn');
+  const desktop = window.matchMedia('(min-width: 851px)');
+  const playBtn = byId('btn-play');
+  const deck = document.querySelector('.album-deck');
+  const timeline = byId('timeline-track');
+  const volumeBtn = byId('btn-volume');
+  const fullscreenBtn = byId('btn-fullscreen');
+  const showUiBtn = byId('toggle-ui-pill');
+  const search = byId('sidebar-search-input');
+  const clearSearch = byId('btn-clear-search');
+  const albumSelect = byId('library-album-select');
+  const tagFilter = byId('library-tag-filter');
+  const manageTagsBtn = byId('library-tags');
+  const libraryStatus = byId('library-status');
+  const libraryAction = byId('library-action');
+  const libraryActionLabel = byId('library-action-label');
+  const moveLibraryBtn = byId('library-move');
+  const fileInput = byId('file-input');
+  const drumStage = byId('drum-stage');
+  const drumViewport = byId('drum-viewport');
+  const createAlbumModal = byId('create-album-modal');
+  const createAlbumForm = byId('form-create-album');
+  const albumCoverInput = byId('input-album-cover');
+  const albumSubmit = byId('album-submit');
+  const albumFeedback = byId('album-feedback');
+  const albumsBack = byId('albums-back');
+  const stageAlbumTitle = byId('album-frame-title');
+  const tagsModal = byId('tags-modal');
+  const tagList = byId('tag-list');
+  const tagName = byId('tag-name');
+  const tagFeedback = byId('tag-feedback');
+  const uploadModal = byId('upload-modal');
+  const uploadAlbumSelect = byId('upload-album-select');
+  const trackModal = byId('track-modal');
+  const infoModal = byId('info-modal');
+
+  let libraryReady = false;
+  let libraryBusy = false;
+  let currentSidebarTab = 'tracks';
+  let selectedLibraryAlbumId = '';
+  let uploadTargetAlbumId = null;
+  let pendingFiles = [];
+  let activeDrumIndex = 0;
+  let drumItems = [];
+  let drumButtons = [];
+  let timelineDuration = 0;
+  let editedAlbum = null;
+  let pendingCover;
+  let coverRequest = 0;
+  let tagTrack = null;
+  let selectedTags = new Set();
+  const tagCollator = new Intl.Collator('ru', {sensitivity: 'base'});
+
+  function formatTime(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+    return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+  }
+
+  function showOptions(details) {
+    document.querySelectorAll('details.options[open]').forEach(other => {
+      if (other !== details) other.open = false;
+    });
+  }
+
+  document.addEventListener('click', event => showOptions(event.target.closest('details.options')));
+
+  const dialogFocus = new WeakMap();
+  function openDialog(dialog, focus) {
+    cancelScrollPlay();
+    dialogFocus.set(dialog, document.activeElement.closest('details')?.querySelector('summary') || document.activeElement);
+    if (dialog === tagsModal && createAlbumModal.classList.contains('active')) createAlbumModal.inert = true;
+    showOptions(null);
+    appContainer.inert = true;
+    dialog.classList.add('active');
+    focus.focus();
+  }
+
+  function closeDialog(dialog, saved = false) {
+    if (!saved && libraryBusy && (dialog === createAlbumModal || dialog === tagsModal || dialog === trackModal)) return;
+    dialog.classList.remove('active');
+    if (dialog === uploadModal) pendingFiles = [];
+    if (dialog === createAlbumModal) {
+      coverRequest++;
+      if (managing()) showInlineAlbum(audioEngine.getAlbum(selectedLibraryAlbumId));
+    }
+    if (dialog === tagsModal) createAlbumModal.inert = false;
+    appContainer.inert = appContainer.classList.contains('ui-hidden') || !!document.querySelector('.modal-overlay.active');
+    const dialogReturnFocus = dialogFocus.get(dialog);
+    if (dialogReturnFocus?.isConnected) dialogReturnFocus.focus();
+  }
+
+  function trapDialogFocus(dialog, event) {
+    if (event.key !== 'Tab') return;
+    const controls = [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled)')]
+      .filter(control => control.getClientRects().length);
+    const first = controls[0];
+    const last = controls.at(-1);
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  [createAlbumModal, uploadModal, tagsModal, infoModal, trackModal].forEach(dialog => {
+    dialog.querySelectorAll('[data-close], .modal-close-btn').forEach(button => {
+      button.addEventListener('click', () => closeDialog(dialog));
+    });
+    dialog.addEventListener('click', event => {
+      if (event.target === dialog) closeDialog(dialog);
+    });
+    dialog.addEventListener('keydown', event => trapDialogFocus(dialog, event));
+  });
+
+  function setSidebarOpen(open) {
+    cancelScrollPlay();
+    if (!open && appSidebar.contains(document.activeElement)) sidebarToggle.focus();
+    appContainer.classList.toggle('sidebar-open', open);
+    appSidebar.inert = !open;
+    albumsBack.hidden = !managing() && desktop.matches;
+    sidebarToggle.setAttribute('aria-expanded', managing());
+    sidebarToggle.title = managing() ? 'К плееру' : 'Медиатека';
+    sidebarToggle.setAttribute('aria-label', sidebarToggle.title);
+    if (!open) showOptions(null);
+  }
+
+  const selection = new Set();
+  const managing = () => currentSidebarTab === 'albums';
+  const panelButtons = [byId('settings-toggle'), byId('tracks-toggle')];
+  const widePanels = [true, true];
+  let mobilePanel = -1;
+  function refreshPanels() {
+    byId('album-gallery').inert = managing() && !desktop.matches && mobilePanel !== -1;
+    panelButtons.forEach((button, index) => {
+      const open = desktop.matches ? widePanels[index] : mobilePanel === index;
+      const panel = byId(button.getAttribute('aria-controls'));
+      const available = managing() && audioEngine.albums.length > 0;
+      const expanded = available && open;
+      button.disabled = !available;
+      button.setAttribute('aria-expanded', String(expanded));
+      button.title = (expanded ? 'Скрыть ' : 'Показать ') + button.getAttribute('aria-label').toLowerCase();
+      panel.classList.toggle('panel-closed', managing() && !expanded);
+      panel.inert = managing() && !expanded;
+    });
+  }
+  // Capture the same deck on both sides of the layout change.
+  let layoutTransition;
+  function animateLayout(update) {
+    if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return update();
+    }
+    layoutTransition?.skipTransition();
+    document.documentElement.classList.add('changing-layout');
+    const transition = document.startViewTransition(update);
+    layoutTransition = transition;
+    transition.finished.finally(() => {
+      if (layoutTransition !== transition) return;
+      layoutTransition = null;
+      document.documentElement.classList.remove('changing-layout');
+    });
+  }
+
+  panelButtons.forEach((button, index) => button.addEventListener('click', () => {
+    if (desktop.matches) widePanels[index] = !widePanels[index];
+    else mobilePanel = mobilePanel === index ? -1 : index;
+    animateLayout(refreshPanels);
+  }));
+  let previousFilter = '';
+  let previousTab = 'tracks';
+  let previousOpen = false;
+  function openManager() {
+    audioEngine.pause();
+    animateLayout(() => {
+      mobilePanel = -1;
+      previousFilter = selectedLibraryAlbumId;
+      previousTab = currentSidebarTab;
+      previousOpen = !appSidebar.inert;
+      selectedLibraryAlbumId = centerId || audioEngine.albums[0]?.id || '';
+      setSidebarOpen(true);
+      switchSidebarTab('albums');
+      albumsBack.focus();
+    });
+  }
+  function closeManager() {
+    if (libraryBusy) return;
+    animateLayout(() => {
+      stashAlbumDraft();
+      selectedLibraryAlbumId = audioEngine.getAlbum(previousFilter) ? previousFilter : '';
+      switchSidebarTab(previousTab);
+      setSidebarOpen(previousOpen && desktop.matches);
+      sidebarToggle.focus();
+    });
+  }
+  sidebarToggle.addEventListener('click', () => managing() ? closeManager() : openManager());
+  byId('show-tracks').addEventListener('click', () => setSidebarOpen(appSidebar.inert));
+  desktop.addEventListener('change', event => {
+    mobilePanel = -1;
+    if (managing()) refreshPanels();
+    else setSidebarOpen(event.matches);
+  });
+
+  function switchSidebarTab(tab, resetAlbum = false) {
+    const manager = tab === 'albums';
+    currentSidebarTab = tab;
+    const stage = manager ? byId('gallery-stage') : document.querySelector('.cover-clock');
+    if (deck.parentElement !== stage) stage.prepend(deck);
+    byId('album-gallery').hidden = !manager;
+    byId('album-settings').hidden = !manager;
+    if (!manager) restoreModalForm();
+    appContainer.classList.toggle('managing', manager);
+    sidebarToggle.setAttribute('aria-expanded', manager);
+    sidebarToggle.title = manager ? 'К плееру' : 'Медиатека';
+    sidebarToggle.setAttribute('aria-label', sidebarToggle.title);
+    albumsBack.hidden = !manager && desktop.matches;
+    document.querySelector('.sidebar-nav-menu').hidden = manager;
+    byId('library-title').textContent = manager ? 'Альбомы' : 'Список треков';
+    byId('library-toggle-label').textContent = manager ? 'К плееру' : 'Медиатека';
+    appSidebar.setAttribute('aria-label', byId('library-title').textContent);
+    search.placeholder = manager ? 'Поиск по альбомам и тегам' : 'Поиск треков';
+    if (resetAlbum) selectedLibraryAlbumId = '';
+    search.value = '';
+    sidebarTabs.forEach(button => {
+      const current = button.dataset.tab === tab;
+      button.classList.toggle('active', current);
+      button.setAttribute('aria-pressed', current);
+    });
+    search.setAttribute('aria-label', tab === 'albums' ? 'Поиск альбомов' : 'Поиск треков');
+    renderCurrentSidebarView();
+  }
+
+  byId('album-menu').addEventListener('click', openManager);
+  albumsBack.addEventListener('click', () => managing() ? closeManager() : setSidebarOpen(false));
+  sidebarTabs.forEach(button => button.addEventListener('click', () => {
+    if (button.dataset.tab === 'albums') return openManager();
+    if (button.dataset.tab !== currentSidebarTab) switchSidebarTab(button.dataset.tab, button.dataset.tab === 'tracks');
+  }));
+  search.addEventListener('input', () => {
+    if (!managing()) return renderCurrentSidebarView();
+    clearSearch.hidden = !search.value;
+    showAlbumResults();
+  });
+  clearSearch.addEventListener('click', () => {
+    search.value = '';
+    search.focus();
+    renderCurrentSidebarView();
+  });
+  albumSelect.addEventListener('change', () => {
+    selectedLibraryAlbumId = albumSelect.value;
+    switchSidebarTab('tracks');
+  });
+  tagFilter.addEventListener('change', renderCurrentSidebarView);
+  manageTagsBtn.addEventListener('click', () => openTagsDialog());
+
+  function optionForAlbum(album) {
+    const option = document.createElement('option');
+    option.value = album.id;
+    option.textContent = album.title;
+    return option;
+  }
+
+  function updateLibraryTools() {
+    const albums = audioEngine.albums;
+    const tracksTab = currentSidebarTab === 'tracks';
+    const target = audioEngine.getAlbum(selectedLibraryAlbumId);
+    albumSelect.hidden = !tracksTab || (albums.length < 2 && !target);
+    albumSelect.replaceChildren(optionForAlbum({id: '', title: 'Все альбомы'}), ...albums.map(optionForAlbum));
+    albumSelect.value = selectedLibraryAlbumId;
+    albumSelect.disabled = libraryBusy;
+    libraryAction.hidden = currentSidebarTab === 'queue';
+    libraryAction.disabled = !libraryReady || libraryBusy;
+    byId('delete-managed').disabled = byId('manage-upload').disabled = libraryBusy;
+    if (managing()) refreshSelection();
+    libraryActionLabel.textContent = currentSidebarTab === 'albums' || !albums.length ? 'Создать альбом' : 'Добавить треки';
+    const canMove = tracksTab && albums.length > 1 && (target ? target.tracks.length : audioEngine.getAllTracks().length);
+    moveLibraryBtn.closest('details').hidden = !tracksTab;
+    moveLibraryBtn.hidden = !canMove;
+    moveLibraryBtn.disabled = !libraryReady || libraryBusy;
+    byId('tags-open').disabled = manageTagsBtn.disabled = !libraryReady || libraryBusy;
+    tagFilter.hidden = !tracksTab || !library.tags.length;
+    tagFilter.disabled = libraryBusy;
+    const activeTag = tagFilter.value;
+    tagFilter.replaceChildren(new Option('Все теги', ''), new Option('Без тегов', 'untagged'),
+      ...[...library.tags].sort(tagCollator.compare).map(tag => new Option(tag, 'tag:' + tag)));
+    if (activeTag) tagFilter.value = activeTag;
+    drumViewport.querySelectorAll('.drum-tag-button').forEach(button => {
+      button.disabled = !libraryReady || libraryBusy;
+    });
+  }
+
+  function positionTrackGlass() {
+    const row = drumViewport.querySelector('.drum-item.act');
+    const visible = Boolean(row?.offsetHeight);
+    drumViewport.classList.toggle('has-selection', visible);
+    if (!visible) return;
+    drumViewport.style.setProperty('--selection-y', row.offsetTop + 'px');
+    drumViewport.style.setProperty('--selection-height', row.offsetHeight + 'px');
+  }
+  new ResizeObserver(positionTrackGlass).observe(drumViewport);
+
+  function updateDrumLayout(revealSelection = false) {
+    if (revealSelection) drumButtons[activeDrumIndex]?.row.scrollIntoView({block: "nearest"});
+    const currentId = audioEngine.getCurrentTrack()?.id;
+    drumButtons.forEach(({row, play}) => {
+      const current = !managing() && row.dataset.trackId === currentId;
+      play.setAttribute('aria-current', String(current));
+      row.classList.toggle('act', current);
+    });
+    positionTrackGlass();
+  }
+
+  function selectDrumTrack(index, fromScroll = false) {
+    cancelScrollPlay();
+    const track = drumItems[index];
+    if (!track || managing()) return;
+    if (!desktop.matches && !fromScroll) setSidebarOpen(false);
+    activeDrumIndex = index;
+    updateDrumLayout();
+
+    const queueIndex = audioEngine.playlist.findIndex(item => item.id === track.id);
+    if (currentSidebarTab === 'tracks' && (queueIndex < 0 ||
+        (selectedLibraryAlbumId && selectedLibraryAlbumId !== audioEngine.currentAlbumId))) {
+      const album = audioEngine.getAlbum(track.albumId);
+      audioEngine.playAlbum(album.id, album.tracks.findIndex(item => item.id === track.id));
+      return;
+    }
+    if (audioEngine.getCurrentTrack()?.id === track.id) {
+      if (!fromScroll || !audioEngine.isPlaying) audioEngine.togglePlay();
+      return;
+    }
+    if (queueIndex < 0) return;
+    const wasPlaying = audioEngine.isPlaying;
+    audioEngine.loadTrack(queueIndex);
+    if (!wasPlaying) audioEngine.play();
+  }
+
+  let scrollPlayTimer;
+  function cancelScrollPlay() {
+    clearTimeout(scrollPlayTimer);
+  }
+
+  function spinDrum(direction) {
+    if (appSidebar.inert || currentSidebarTab === 'albums' || drumItems.length < 2) return;
+    const focused = drumViewport.contains(document.activeElement);
+    const count = drumItems.length;
+    const index = (activeDrumIndex + direction + count) % count;
+    activeDrumIndex = index;
+    updateDrumLayout(true);
+    if (focused) drumButtons[activeDrumIndex].play.focus({preventScroll: true});
+    cancelScrollPlay();
+    scrollPlayTimer = setTimeout(() => selectDrumTrack(index, true), 160);
+  }
+
+  function emptyState(title, message = '') {
+    const empty = document.createElement('div');
+    empty.className = 'drum-empty';
+    const heading = document.createElement('strong');
+    heading.textContent = title;
+    empty.append(heading);
+    if (message) {
+      const details = document.createElement('span');
+      details.textContent = message;
+      empty.append(details);
+    }
+    return empty;
+  }
+
+  // The first album keeps the original landscape. Others use type until a cover is added.
+  function setSleeve(element, album) {
+    const index = audioEngine.albums.indexOf(album);
+    if (index <= 0 || album.coverUrl) {
+      delete element.dataset.letters;
+      element.style.removeProperty('--sleeve');
+      return;
+    }
+    const colors = ['#ffd28c', '#9acee7', '#b8d5aa', '#f4ad98', '#bab4de'];
+    element.style.setProperty('--sleeve', colors[(index - 1) % colors.length]);
+    element.dataset.letters = album.title.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toUpperCase();
+  }
+
+  function renderDrum(items, query) {
+    drumViewport.replaceChildren();
+    drumViewport.classList.toggle('is-scrollable', items.length > 1);
+    drumItems = items;
+    drumButtons = [];
+    activeDrumIndex = Math.max(0, items.findIndex(track => track.id === audioEngine.getCurrentTrack()?.id));
+    if (!items.length) {
+      positionTrackGlass();
+      drumViewport.append(query || (currentSidebarTab === 'tracks' && tagFilter.value) ? emptyState('Ничего не найдено') :
+        currentSidebarTab === 'queue' ? emptyState('Очередь пуста', 'Выберите трек на вкладке «Треки».') :
+        emptyState('Пока нет треков'));
+      return;
+    }
+
+    drumButtons = items.map((track, index) => {
+      const row = document.createElement('div');
+      row.className = 'drum-item';
+      row.dataset.trackId = track.id;
+      row.innerHTML = `
+        <button type="button" class="drum-item-play">
+        <span class="drum-item-left">
+          <span class="drum-item-index" aria-hidden="true">${String(index + 1).padStart(2, '0')}</span>
+          <span class="track-thumb"></span>
+          <span class="drum-item-details">
+            <span class="drum-item-title"></span>
+            <span class="drum-item-artist"></span>
+          </span>
+        </span>
+        <span class="drum-item-duration">${track.duration ? formatTime(track.duration) : ''}</span>
+        </button>
+        <button type="button" class="icon-btn drum-tag-button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 4h7.2L20 13.3a1.5 1.5 0 0 1 0 2.1l-4.6 4.6a1.5 1.5 0 0 1-2.1 0L4 10.7z"/><path d="M8 8h.01"/></svg>
+        </button>`;
+      const play = row.querySelector('.drum-item-play');
+      const tags = row.querySelector('.drum-tag-button');
+      row.querySelector('.drum-item-title').textContent = track.title;
+      const subtitle = row.querySelector('.drum-item-artist');
+      subtitle.textContent = [track.artist, track.albumTitle || audioEngine.getAlbum(audioEngine.currentAlbumId)?.title].filter(Boolean).join(' · ');
+      subtitle.hidden = !subtitle.textContent;
+      play.title = track.title;
+      if (managing()) {
+        play.setAttribute('aria-pressed', 'false');
+        play.addEventListener('click', () => {
+          if (selection.has(track.id)) selection.delete(track.id);
+          else selection.add(track.id);
+          refreshSelection();
+        });
+        row.draggable = true;
+        row.addEventListener('dragstart', event => {
+          if (!selection.has(track.id)) {
+            selection.clear();
+            selection.add(track.id);
+            refreshSelection();
+          }
+          event.dataTransfer.setData('application/x-player-tracks', 'move');
+          event.dataTransfer.effectAllowed = 'move';
+        });
+        row.addEventListener('dragend', () => appSidebar.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target')));
+      } else play.addEventListener('click', () => selectDrumTrack(index));
+      const album = audioEngine.getAlbum(track.albumId) || audioEngine.getAlbum(audioEngine.currentAlbumId);
+      const thumb = row.querySelector('.track-thumb');
+      setSleeve(thumb, album);
+      if (album?.coverUrl) {
+        const image = new Image();
+        image.alt = '';
+        image.src = album.coverUrl;
+        thumb.append(image);
+      }
+      tags.classList.toggle('has-tags', Boolean(track.tags?.length));
+      tags.title = track.tags?.length ? track.tags.join(', ') : 'Теги трека';
+      tags.setAttribute('aria-label', `Теги трека «${track.title}»`);
+      tags.addEventListener('click', () => openTagsDialog(track));
+      return {row, play, tags};
+    });
+    drumViewport.append(...drumButtons.map(item => item.row));
+    updateDrumLayout();
+  }
+
+  function showAlbumResults() {
+    useSearch.setState({
+      query: managing() ? search.value.trim().toLowerCase() : '',
+      albums: audioEngine.albums,
+      select(id) {
+        chooseAlbum(id);
+        search.focus();
+      }
+    });
+  }
+
+  deck.addEventListener('dragover', event => {
+    const card = event.target.closest('.square-cover');
+    if (!managing() || !card || card.dataset.albumId === selectedLibraryAlbumId ||
+        !event.dataTransfer.types.includes('application/x-player-tracks')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    card.classList.add('drop-target');
+  });
+  deck.addEventListener('dragleave', event => {
+    const card = event.target.closest('.square-cover');
+    if (card && !card.contains(event.relatedTarget)) card.classList.remove('drop-target');
+  });
+  deck.addEventListener('drop', event => {
+    if (!managing()) return;
+    event.preventDefault();
+    const card = event.target.closest('.square-cover');
+    if (!card) return;
+    card.classList.remove('drop-target');
+    if (event.dataTransfer.getData('application/x-player-tracks') === 'move') moveSelection(card.dataset.albumId);
+  });
+
+  function refreshSelection() {
+    for (const {row, play} of drumButtons) {
+      play.setAttribute('aria-pressed', String(selection.has(row.dataset.trackId)));
+    }
+    const all = byId('manage-all');
+    all.disabled = !drumButtons.length;
+    all.checked = selection.size > 0 && selection.size === drumButtons.length;
+    all.indeterminate = selection.size > 0 && !all.checked;
+    byId('manage-move').disabled = libraryBusy || !selection.size || audioEngine.albums.length < 2;
+    byId('manage-move').textContent = selection.size ? 'Переместить (' + selection.size + ')' : 'Переместить';
+  }
+
+  byId('manage-all').addEventListener('change', e => {
+    selection.clear();
+    if (e.target.checked) drumItems.forEach(t => selection.add(t.id));
+    refreshSelection();
+  });
+  byId('delete-managed').onclick = () => deleteLibraryAlbum(audioEngine.getAlbum(selectedLibraryAlbumId));
+  byId('gallery-prev').onclick = () => stepAlbum(-1);
+  byId('gallery-next').onclick = () => stepAlbum(1);
+  byId('manage-upload').onclick = () => pickFiles(selectedLibraryAlbumId);
+  byId('manage-move').onclick = () => openMoveTracks(selectedLibraryAlbumId);
+
+  async function moveSelection(target) {
+    if (libraryBusy || !selection.size || target === selectedLibraryAlbumId) return;
+    libraryBusy = true;
+    updateLibraryTools();
+    try {
+      await library.move([...selection], target);
+      showToast('Перемещено треков: ' + selection.size);
+      selectedLibraryAlbumId = target;
+      switchSidebarTab('albums');
+    } catch (error) { showToast(error.message); }
+    finally { libraryBusy = false; updateLibraryTools(); }
+  }
+
+  function renderCurrentSidebarView() {
+    cancelScrollPlay();
+    updateAlbumArtwork();
+    clearSearch.hidden = !search.value;
+    updateLibraryTools();
+    const query = search.value.trim().toLowerCase();
+    const matches = (...fields) => fields.some(value => value?.toLowerCase().includes(query));
+    showAlbumResults();
+    refreshPanels();
+    byId('album-tools').hidden = true;
+    selection.clear();
+    if (managing()) {
+      const current = audioEngine.getAlbum(selectedLibraryAlbumId) || audioEngine.albums[0];
+      selectedLibraryAlbumId = current?.id || '';
+      showInlineAlbum(current);
+      byId('album-tools').hidden = !current;
+      byId('managed-title').textContent = current?.title || 'Создайте первый альбом';
+      byId('track-count').textContent = current?.tracks.length ?? 0;
+      byId('album-position').textContent = current ? (audioEngine.albums.indexOf(current) + 1) + ' / ' + audioEngine.albums.length : '';
+      byId('gallery-prev').disabled = byId('gallery-next').disabled = audioEngine.albums.length < 2;
+      renderDrum(audioEngine.getAllTracks().filter(t => t.albumId === selectedLibraryAlbumId), '');
+      refreshSelection();
+    } else {
+      const queue = currentSidebarTab === 'queue';
+      const tracks = queue ? audioEngine.playlist : audioEngine.getAllTracks();
+      renderDrum(tracks.filter(track => {
+        const inAlbum = queue || !selectedLibraryAlbumId || track.albumId === selectedLibraryAlbumId;
+        const tags = track.tags || [];
+        const filter = queue ? '' : tagFilter.value;
+        const inTag = !filter || (filter === 'untagged' ? !tags.length : tags.includes(filter.slice(4)));
+        return inAlbum && inTag && (!query || matches(track.title, track.artist, track.albumTitle, ...tags));
+      }), query);
+    }
+  }
+
+  function pickFiles(albumId) {
+    uploadTargetAlbumId = albumId;
+    fileInput.click();
+  }
+
+  function startUpload(files = []) {
+    const target = selectedLibraryAlbumId || (audioEngine.albums.length === 1 ? audioEngine.albums[0].id : null);
+    if (target) {
+      if (files.length) handleFiles(files, target);
+      else pickFiles(target);
+      return;
+    }
+    pendingFiles = files;
+    byId('upload-confirm').textContent = files.length ? 'Добавить' : 'Выбрать файлы';
+    uploadAlbumSelect.replaceChildren(...audioEngine.albums.map(optionForAlbum));
+    uploadAlbumSelect.value = audioEngine.getAlbum(audioEngine.currentAlbumId)?.id || audioEngine.albums[0].id;
+    openDialog(uploadModal, uploadAlbumSelect);
+  }
+
+  uploadModal.querySelector('form').addEventListener('submit', event => {
+    event.preventDefault();
+    const files = pendingFiles;
+    pendingFiles = [];
+    const albumId = uploadAlbumSelect.value;
+    closeDialog(uploadModal);
+    if (files.length) handleFiles(files, albumId);
+    else pickFiles(albumId);
+  });
+
+  libraryAction.addEventListener('click', () => {
+    if (currentSidebarTab === 'albums' || !audioEngine.albums.length) {
+      openAlbumDialog();
+    } else startUpload();
+  });
+  libraryAction.addEventListener('dragover', event => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    if (!libraryAction.disabled && currentSidebarTab === 'tracks' && audioEngine.albums.length) libraryAction.classList.add('dragover');
+  });
+  libraryAction.addEventListener('dragleave', () => libraryAction.classList.remove('dragover'));
+  libraryAction.addEventListener('drop', event => {
+    event.preventDefault();
+    libraryAction.classList.remove('dragover');
+    if (!libraryAction.disabled && currentSidebarTab === 'tracks' && audioEngine.albums.length && event.dataTransfer.files.length) {
+      startUpload(Array.from(event.dataTransfer.files));
+    }
+  });
+
+  function showCover(image, url) {
+    image.hidden = !url;
+    if (url && image.getAttribute('src') !== url) image.src = url;
+    if (!url) image.removeAttribute('src');
+  }
+
+  // Adapted from the supplied Originkit Coverflow. Keep each cover's DOM node
+  // between selections so CSS can interpolate its full 3D transform.
+  let centerId = null;
+  let lockedUntil = 0;
+  let hideNeighbors;
+  const covers = new Map();
+
+  function updateAlbumArtwork(track = audioEngine.getCurrentTrack()) {
+    const albums = audioEngine.albums;
+    const active = managing() ? (audioEngine.getAlbum(selectedLibraryAlbumId) || albums[0]) : albums.find(a => a.tracks.some(t => t.id === track?.id)) ||
+      audioEngine.getAlbum(audioEngine.currentAlbumId) || albums[0];
+    centerId = active?.id || null;
+    const center = albums.indexOf(active);
+    const count = albums.length;
+    stageAlbumTitle.textContent = active?.title || 'Альбомы';
+    byId('album-menu').setAttribute('aria-label', 'Альбомы · ' + (active?.title || 'Управление'));
+    byId('album-prev').hidden = byId('album-next').hidden = count < 2;
+    deck.dataset.count = Math.min(count, 5);
+    const visible = new Set();
+    for (let i = 0; i < count; i++) {
+      let offset = i - center;
+      if (offset > count / 2) offset -= count;
+      if (offset < -count / 2) offset += count;
+      const distance = Math.abs(offset);
+      // Keep one extra sleeve offstage to animate both edges of the loop.
+      if (distance > 3) continue;
+      const album = albums[i];
+      visible.add(album.id);
+      let card = covers.get(album.id);
+      if (!card) {
+        card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'square-cover';
+        const img = new Image();
+        img.alt = '';
+        img.draggable = false;
+        img.hidden = true;
+        img.onerror = () => { img.hidden = true; };
+        card.append(img);
+        card.addEventListener('click', () => {
+          if (managing() && centerId === album.id) stepAlbum(1);
+          else if (centerId === album.id) playBtn.click();
+          else chooseAlbum(album.id, true);
+        });
+        deck.append(card);
+        covers.set(album.id, card);
+      }
+      setSleeve(card, album);
+      const img = card.firstElementChild;
+      const source = managing() && editedAlbum?.id === album.id && pendingCover !== undefined
+        ? pendingCover : album.coverUrl;
+      if ((img.getAttribute('src') || '') !== (source || '')) showCover(img, source);
+      card.style.transform = 'translateX(' + offset * 60 + '%) translateZ(' + (-distance * 240) +
+        'px) rotateY(' + (-offset * 12) + 'deg) rotateZ(' + offset * 8 + 'deg) scale(' + Math.max(.4, 1 - distance * .16) + ')';
+      card.dataset.albumId = album.id;
+      card.dataset.offset = offset;
+      card.classList.toggle('offstage', distance > 2);
+      card.inert = distance > 2 || (!managing() && distance !== 0);
+      card.id = distance ? '' : 'cover-play';
+      img.id = distance ? '' : 'album-frame-cover';
+      card.disabled = !managing() && !distance && !track;
+      const label = distance ? 'Выбрать альбом «' + album.title + '»' : managing() ? album.title + ' · Следующий альбом' : audioEngine.isPlaying ? 'Пауза' : 'Воспроизвести';
+      card.title = label;
+      card.setAttribute('aria-label', label);
+    }
+    for (const [id, card] of covers) {
+      if (!visible.has(id)) {
+        card.remove();
+        covers.delete(id);
+      }
+    }
+  }
+
+  function chooseAlbum(id, animate = false, reveal = false) {
+    const album = audioEngine.getAlbum(id);
+    if (!album || libraryBusy || (animate && performance.now() < lockedUntil)) return;
+    if (animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      lockedUntil = performance.now() + 600;
+      if (reveal && !managing()) {
+        clearTimeout(hideNeighbors);
+        deck.classList.add('show-neighbors');
+        hideNeighbors = setTimeout(() => deck.classList.remove('show-neighbors'), 600);
+      }
+    }
+    cancelScrollPlay();
+    selectedLibraryAlbumId = id;
+    tagFilter.value = '';
+    if (managing()) {
+      switchSidebarTab('albums');
+      drumStage.scrollTop = 0;
+      return;
+    }
+    if (id !== centerId) {
+      const resume = audioEngine.isPlaying;
+      audioEngine.pause();
+      audioEngine.currentAlbumId = id;
+      audioEngine.playlist = [...album.tracks];
+      audioEngine.currentIndex = 0;
+      if (album.tracks.length) {
+        audioEngine.loadTrack(0);
+        if (resume) audioEngine.play();
+      } else {
+        updateTrackUI(null);
+      }
+    }
+    switchSidebarTab('tracks');
+    if (!desktop.matches) setSidebarOpen(false);
+  }
+
+  function stepAlbum(direction, reveal = true) {
+    const albums = audioEngine.albums;
+    if (albums.length < 2) return;
+    const index = albums.findIndex(a => a.id === centerId);
+    chooseAlbum(albums[(index + direction + albums.length) % albums.length].id, true, reveal);
+  }
+  byId('album-prev').addEventListener('click', () => stepAlbum(-1));
+  byId('album-next').addEventListener('click', () => stepAlbum(1));
+  let swipeStart;
+  deck.addEventListener('pointerdown', event => {
+    if (event.isPrimary && event.button === 0) swipeStart = event;
+  });
+  deck.addEventListener('pointercancel', () => { swipeStart = null; });
+  deck.addEventListener('pointerup', event => {
+    if (event.pointerId !== swipeStart?.pointerId) return;
+    const dx = event.clientX - swipeStart.clientX;
+    const dy = event.clientY - swipeStart.clientY;
+    swipeStart = null;
+    if (Math.abs(dx) < 38 || Math.abs(dx) <= Math.abs(dy)) return;
+    deck.addEventListener('click', e => e.stopPropagation(), {capture: true, once: true, signal: AbortSignal.timeout(350)});
+    stepAlbum(dx < 0 ? 1 : -1, false);
+  });
+
+  function updateCoverPreview() {
+    const preview = pendingCover === undefined ? editedAlbum?.coverUrl : pendingCover;
+    const thumbnail = byId('cover-preview');
+    showCover(thumbnail, preview);
+    setSleeve(thumbnail.parentElement, !preview && inlineEditor.contains(createAlbumForm) ? editedAlbum : null);
+    if (managing() && editedAlbum?.id === centerId && covers.has(centerId)) {
+      showCover(covers.get(centerId).firstElementChild, preview);
+    }
+    byId('cover-placeholder').hidden = Boolean(preview);
+    byId('album-cover-label').textContent = preview ? 'Заменить обложку' : 'Добавить обложку';
+    byId('remove-album-cover').hidden = !preview;
+  }
+
+  const drafts = new Map();
+  const inlineEditor = byId('inline-editor');
+  const albumFields = [...createAlbumForm.querySelectorAll('.form-group input, textarea')];
+  function stashAlbumDraft() {
+    if (!editedAlbum || !audioEngine.getAlbum(editedAlbum.id) || !inlineEditor.contains(createAlbumForm)) return;
+    drafts.set(editedAlbum.id, {values: albumFields.map(field => field.value), cover: pendingCover});
+  }
+  function restoreModalForm() {
+    if (!inlineEditor.contains(createAlbumForm)) return;
+    coverRequest++;
+    createAlbumModal.querySelector('.modal-card').append(createAlbumForm);
+    editedAlbum = null;
+  }
+  function showInlineAlbum(album) {
+    byId('album-settings').hidden = !album;
+    if (inlineEditor.contains(createAlbumForm) && editedAlbum?.id === album?.id) return;
+    stashAlbumDraft();
+    if (!album) return restoreModalForm();
+    inlineEditor.append(createAlbumForm);
+    populateAlbum(album);
+    const draft = drafts.get(album.id);
+    if (draft) {
+      albumFields.forEach((field, i) => { field.value = draft.values[i]; });
+      setAlbumTags(JSON.parse(byId('album-tags').value));
+      pendingCover = draft.cover;
+      updateCoverPreview();
+    }
+  }
+  function openAlbumDialog(album = null) {
+    stashAlbumDraft();
+    restoreModalForm();
+    populateAlbum(album);
+    openDialog(createAlbumModal, byId('input-album-title'));
+  }
+  function populateAlbum(album) {
+    coverRequest++;
+    editedAlbum = album;
+    pendingCover = undefined;
+    createAlbumForm.reset();
+    albumFeedback.textContent = '';
+    albumSubmit.disabled = false;
+    const title = byId('input-album-title');
+    title.value = album?.title || '';
+    setAlbumTags(album?.tags || []);
+    byId('album-description').value = album?.description || '';
+    byId('create-album-title').textContent = album ? 'Изменить альбом' : 'Новый альбом';
+    albumSubmit.textContent = album ? 'Сохранить' : 'Создать';
+    updateCoverPreview();
+
+  }
+
+  albumCoverInput.addEventListener('change', async () => {
+    const [file] = albumCoverInput.files;
+    if (!file) return;
+    albumCoverInput.value = '';
+    const request = ++coverRequest;
+    albumSubmit.disabled = true;
+    albumFeedback.textContent = '';
+    try {
+      const bitmap = await createImageBitmap(file);
+      try {
+        if (request !== coverRequest) return;
+        const side = Math.min(bitmap.width, bitmap.height);
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = Math.min(side, 768);
+        const image = canvas.getContext('2d');
+        image.fillStyle = '#14141a';
+        image.fillRect(0, 0, canvas.width, canvas.height);
+        image.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, canvas.width, canvas.height);
+        pendingCover = canvas.toDataURL('image/jpeg', .88);
+        updateCoverPreview();
+      } finally {
+        bitmap.close();
+      }
+    } catch {
+      if (request === coverRequest) albumFeedback.textContent = 'Не удалось открыть изображение. Выберите другой файл.';
+    } finally {
+      if (request === coverRequest) albumSubmit.disabled = false;
+    }
+  });
+
+  byId('remove-album-cover').addEventListener('click', () => {
+    coverRequest++;
+    pendingCover = null;
+    albumSubmit.disabled = false;
+    albumFeedback.textContent = '';
+    updateCoverPreview();
+    albumCoverInput.focus();
+  });
+
+  createAlbumForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!libraryReady || libraryBusy || albumSubmit.disabled) return;
+    const title = byId('input-album-title').value.trim();
+    const artist = editedAlbum?.artist || '';
+    const tags = JSON.parse(byId('album-tags').value);
+    const values = {title, artist, tags, description: byId('album-description').value};
+    if (pendingCover !== undefined) values.cover = pendingCover;
+    const existingId = editedAlbum?.id;
+    albumSubmit.disabled = albumCoverInput.disabled = libraryBusy = true;
+    byId('remove-album-cover').disabled = true;
+    albumFeedback.textContent = '';
+    updateLibraryTools();
+    try {
+      if (existingId) {
+        await library.editAlbum(existingId, values);
+        drafts.delete(existingId);
+        if (inlineEditor.contains(createAlbumForm)) {
+          populateAlbum(audioEngine.getAlbum(existingId));
+          showToast('Параметры сохранены');
+        } else closeDialog(createAlbumModal, true);
+        renderCurrentSidebarView();
+      } else {
+        const album = await library.createAlbum(values);
+        selectedLibraryAlbumId = album.id;
+        tagFilter.value = '';
+        closeDialog(createAlbumModal, true);
+        switchSidebarTab(managing() ? 'albums' : 'tracks');
+      }
+    } catch (error) {
+      albumFeedback.textContent = error.message;
+    } finally {
+      albumSubmit.disabled = albumCoverInput.disabled = libraryBusy = false;
+      byId('remove-album-cover').disabled = false;
+      updateLibraryTools();
+      if (!existingId && !createAlbumModal.classList.contains('active')) libraryAction.focus();
+    }
+  });
+
+  let pickingAlbumTags = false;
+  function setAlbumTags(tags) {
+    byId('album-tags').value = JSON.stringify(tags);
+    const summary = byId('album-tag-summary');
+    summary.replaceChildren();
+    if (!tags.length) summary.textContent = 'Выбрать теги';
+    for (const name of tags) {
+      const chip = document.createElement('span');
+      chip.textContent = name;
+      summary.append(chip);
+    }
+  }
+
+  byId('tags-open').onclick = () => openTagsDialog();
+  byId('album-tags-open').onclick = () => openTagsDialog(null, true);
+
+  function browseTag(tag) {
+    closeDialog(tagsModal);
+    if (managing()) {
+      search.value = tag;
+      search.dispatchEvent(new Event('input'));
+      search.focus();
+    } else {
+      setSidebarOpen(true);
+      switchSidebarTab('tracks', true);
+      tagFilter.value = 'tag:' + tag;
+      renderCurrentSidebarView();
+      tagFilter.focus();
+    }
+  }
+
+  function renderTagList() {
+    tagList.replaceChildren();
+    const picking = pickingAlbumTags || !!tagTrack;
+    const names = new Set(library.tags);
+    if (!tagTrack && managing()) for (const album of audioEngine.albums) {
+      for (const tag of album.tags || []) names.add(tag);
+    }
+    const items = managing() ? audioEngine.albums : audioEngine.getAllTracks();
+    for (const tag of [...names].sort(tagCollator.compare)) {
+      const chip = document.createElement(picking ? 'label' : 'button');
+      chip.className = 'tag-chip';
+      if (picking) {
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.checked = selectedTags.has(tag);
+        check.addEventListener('change', () => {
+          if (check.checked) selectedTags.add(tag);
+          else selectedTags.delete(tag);
+        });
+        chip.append(check);
+      }
+      chip.append(tag);
+      if (!picking) {
+        const count = document.createElement('small');
+        count.textContent = items.filter(item => item.tags?.includes(tag)).length;
+        chip.append(count);
+        chip.onclick = () => browseTag(tag);
+      }
+      tagList.append(chip);
+    }
+    if (!names.size) {
+      const empty = document.createElement('span');
+      empty.className = 'tag-empty';
+      empty.textContent = 'Пока нет тегов';
+      tagList.append(empty);
+    }
+  }
+
+  function openTagsDialog(track = null, album = false) {
+    pickingAlbumTags = album;
+    tagTrack = track;
+    selectedTags = new Set(album ? JSON.parse(byId('album-tags').value) : track?.tags || []);
+    tagName.value = '';
+    tagFeedback.textContent = '';
+    byId('tags-title').textContent = album ? 'Теги альбома' : track ? 'Теги трека' : 'Теги медиатеки';
+    const trackLabel = byId('tag-track-title');
+    trackLabel.textContent = album ? 'Выберите теги и сохраните параметры альбома.' :
+      track?.title || (managing() ? 'Выберите тег для поиска альбомов.' : 'Выберите тег для фильтрации треков.');
+    trackLabel.hidden = false;
+    byId('tag-track-actions').hidden = !track && !album;
+    byId('save-track-tags').textContent = album ? 'Применить' : 'Сохранить';
+    renderTagList();
+    const firstCheck = tagList.querySelector('input');
+    openDialog(tagsModal, firstCheck || tagName);
+  }
+
+  function setTagDialogBusy(busy) {
+    libraryBusy = busy;
+    tagsModal.querySelectorAll('button, input').forEach(control => {
+      control.disabled = busy;
+    });
+    updateLibraryTools();
+  }
+
+  byId('tag-create-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (libraryBusy) return;
+    const name = tagName.value.trim();
+    if (!name) return;
+    tagFeedback.textContent = '';
+    setTagDialogBusy(true);
+    try {
+      const tag = await library.addTag(name);
+      if (tagTrack || pickingAlbumTags) selectedTags.add(tag);
+      tagName.value = '';
+      renderTagList();
+    } catch (error) {
+      tagFeedback.textContent = error.message;
+    } finally {
+      setTagDialogBusy(false);
+      tagName.focus();
+    }
+  });
+
+  byId('save-track-tags').addEventListener('click', async () => {
+    if (libraryBusy) return;
+    if (pickingAlbumTags) {
+      setAlbumTags([...selectedTags]);
+      closeDialog(tagsModal);
+      return;
+    }
+    if (!tagTrack) return;
+    const id = tagTrack.id;
+    tagFeedback.textContent = '';
+    setTagDialogBusy(true);
+    try {
+      await library.setTrackTags(id, [...selectedTags]);
+      closeDialog(tagsModal, true);
+      renderCurrentSidebarView();
+    } catch (error) {
+      tagFeedback.textContent = error.message;
+    } finally {
+      setTagDialogBusy(false);
+      if (tagsModal.classList.contains('active')) {
+        byId('save-track-tags').focus();
+      } else {
+        const tagButton = drumButtons.find(({row}) => row.dataset.trackId === id)?.tags;
+        (tagButton || (tagFilter.hidden ? sidebarToggle : tagFilter)).focus();
+      }
+    }
+  });
+
+  fileInput.addEventListener('change', () => {
+    const files = Array.from(fileInput.files);
+    const target = uploadTargetAlbumId;
+    fileInput.value = '';
+    uploadTargetAlbumId = null;
+    if (target && files.length) handleFiles(files, target);
+  });
+  fileInput.addEventListener('cancel', () => { uploadTargetAlbumId = null; });
+
+  async function handleFiles(files, target) {
+    if (!libraryReady || libraryBusy) return;
+    const queueWasEmpty = !audioEngine.playlist.length;
+    libraryBusy = true;
+    updateLibraryTools();
+    let saved = 0;
+    try {
+      for (const [index, file] of files.entries()) {
+        libraryStatus.textContent = `Загрузка ${index + 1} из ${files.length}…`;
+        try {
+          await library.upload(target, file);
+          saved++;
+        } catch (error) {
+          showToast(`${file.name} · ${error.message}`);
+        }
+      }
+      if (saved) {
+        if (queueWasEmpty && !audioEngine.isPlaying) {
+          audioEngine.currentAlbumId = target;
+          audioEngine.playlist = [...audioEngine.getAlbum(target).tracks];
+          audioEngine.currentIndex = 0;
+        }
+        selectedLibraryAlbumId = target;
+        switchSidebarTab(managing() ? 'albums' : 'tracks');
+        if (audioEngine.getCurrentTrack()?.id !== usePlayer.getState().trackId) updateTrackUI(audioEngine.getCurrentTrack());
+        showToast(`Добавлено треков: ${saved}`);
+      }
+    } finally {
+      libraryBusy = false;
+      libraryStatus.textContent = '';
+      updateLibraryTools();
+    }
+  }
+
+  const menu = byId('track-menu');
+  const trackForm = trackModal.querySelector('form');
+  const trackSubmit = trackForm.querySelector('[type=submit]');
+  const trackFeedback = trackForm.querySelector('.form-feedback');
+  let copiedId, menuTrack, destination, origin;
+
+  function closeTrackMenu(restore = false) {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    if (restore) origin?.focus({preventScroll: true});
+  }
+
+  appSidebar.addEventListener('contextmenu', event => {
+    const row = event.target.closest('.drum-item');
+    const card = event.target.closest('#gallery-stage .square-cover');
+    if (!row && !card && !event.target.closest('.drum-stage')) return;
+    if (libraryBusy || !libraryReady) return;
+    const tracks = audioEngine.getAllTracks();
+    menuTrack = row && tracks.find(t => t.id === row.dataset.trackId);
+    destination = menuTrack?.albumId || card?.dataset.albumId ||
+      (currentSidebarTab !== 'queue' && selectedLibraryAlbumId) ||
+      (audioEngine.albums.length === 1 && audioEngine.albums[0].id);
+    if (!destination) return;
+    event.preventDefault();
+    cancelScrollPlay();
+    showOptions(null);
+    origin = row?.querySelector('.drum-item-play') || card || sidebarToggle;
+    for (const button of menu.children) {
+      const action = button.dataset.action;
+      button.hidden = !menuTrack && !['paste', 'edit', 'delete'].includes(action);
+      if (!menuTrack && !card) button.hidden = action !== 'paste';
+      if (action === 'paste') button.disabled = !tracks.some(t => t.id === copiedId);
+    }
+    menu.hidden = false;
+    const bounds = origin.getBoundingClientRect();
+    const x = event.clientX || bounds.left;
+    const y = event.clientY || bounds.bottom;
+    menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + 'px';
+    menu.querySelector('button:not([hidden]):enabled')?.focus({preventScroll: true});
+  });
+  document.addEventListener('pointerdown', e => {
+    if (!menu.contains(e.target)) closeTrackMenu();
+  });
+  document.addEventListener('scroll', e => {
+    if (!menu.contains(e.target)) closeTrackMenu();
+  }, true);
+  window.addEventListener('resize', () => closeTrackMenu());
+  window.addEventListener('blur', () => closeTrackMenu());
+  document.addEventListener('keydown', e => {
+    if (menu.hidden) return;
+    e.stopPropagation();
+    if (e.key === 'Escape' || e.key === 'Tab') closeTrackMenu(true);
+    if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+      e.preventDefault();
+      const items = [...menu.querySelectorAll('button:not([hidden]):enabled')];
+      const next = items.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1);
+      items[next % items.length]?.focus();
+      if (next < 0) items.at(-1)?.focus();
+    }
+  });
+
+  menu.addEventListener('click', event => {
+    const action = event.target.closest('button')?.dataset.action;
+    if (!action || libraryBusy) return;
+    closeTrackMenu(true);
+    if (action === 'paste') return saveTrack('copy', copiedId, {targetAlbumId: destination});
+    if (!menuTrack) {
+      const album = audioEngine.getAlbum(destination);
+      return action === 'edit' ? openAlbumDialog(album) : deleteLibraryAlbum(album);
+    }
+    if (action === 'copy') {
+      copiedId = menuTrack.id;
+      return showToast('Трек скопирован');
+    }
+    if (action === 'move') return openMoveTracks(destination, menuTrack.id);
+    const edit = action === 'edit';
+    trackForm.dataset.action = action;
+    byId('track-heading').textContent = edit ? 'Изменить трек' : 'Удалить трек?';
+    trackForm.querySelector('.form-group').hidden = !edit;
+    byId('track-name').required = edit;
+    byId('track-name').value = menuTrack.title;
+    byId('track-performer').value = menuTrack.artist || '';
+    byId('track-warning').hidden = edit;
+    byId('track-warning').textContent = '«' + menuTrack.title + '» исчезнет из медиатеки и очереди. Файл останется в архиве.';
+    trackSubmit.textContent = edit ? 'Сохранить' : 'Удалить';
+    trackFeedback.textContent = '';
+    openDialog(trackModal, edit ? byId('track-name') : trackForm.querySelector('[data-close]'));
+  });
+  trackForm.addEventListener('submit', event => {
+    event.preventDefault();
+    saveTrack(trackForm.dataset.action, menuTrack.id, {
+      title: byId('track-name').value, artist: byId('track-performer').value
+    });
+  });
+
+  async function saveTrack(action, id, fields) {
+    if (libraryBusy) return;
+    const before = audioEngine.getCurrentTrack()?.id;
+    trackSubmit.disabled = libraryBusy = true;
+    updateLibraryTools();
+    try {
+      await library.changeTrack(action, id, fields);
+      if (action === 'delete' && copiedId === id) copiedId = null;
+      if (action !== 'copy') closeDialog(trackModal, true);
+      const current = audioEngine.getCurrentTrack();
+      updateTrackUI(current, Boolean(current && current.id === before));
+      if (action === 'copy') {
+        selectedLibraryAlbumId = fields.targetAlbumId;
+        tagFilter.value = '';
+        switchSidebarTab(managing() ? 'albums' : 'tracks');
+        drumButtons.at(-1)?.row.scrollIntoView({block: 'nearest'});
+      } else {
+        renderCurrentSidebarView();
+      }
+      showToast({edit: 'Изменения сохранены', delete: 'Трек удалён', copy: 'Трек вставлен'}[action]);
+    } catch (error) {
+      if (action === 'copy') showToast(error.message);
+      else trackFeedback.textContent = error.message;
+    } finally {
+      trackSubmit.disabled = libraryBusy = false;
+      updateLibraryTools();
+    }
+  }
+
+  const moveModal = document.createElement('div');
+  moveModal.className = 'modal-overlay';
+  moveModal.innerHTML = `
+    <form class="modal-card move-tracks-form" role="dialog" aria-modal="true" aria-labelledby="move-tracks-title">
+      <div class="modal-title"><span id="move-tracks-title">Переместить треки</span><button type="button" class="modal-close-btn" aria-label="Закрыть">×</button></div>
+        <label class="move-select-all"><input type="checkbox" id="move-select-all"> Выбрать все</label>
+      <div class="move-track-list"></div>
+      <label for="move-target-album">В альбом</label>
+      <select id="move-target-album" required></select>
+      <div class="move-feedback" role="status"></div>
+      <div class="modal-form-actions"><button type="button" class="btn-secondary move-cancel">Отмена</button><button type="submit" class="btn-primary">Переместить</button></div>
+    </form>`;
+  document.body.appendChild(moveModal);
+  const moveForm = moveModal.querySelector('form');
+  const moveList = moveModal.querySelector('.move-track-list');
+  const moveTarget = moveModal.querySelector('select');
+  const moveAll = moveModal.querySelector('#move-select-all');
+  const moveFeedback = moveModal.querySelector('.move-feedback');
+  let previousMoveFocus;
+  function closeMoveModal() {
+    if (libraryBusy) return;
+    moveModal.classList.remove('active');
+    appContainer.inert = appContainer.classList.contains('ui-hidden');
+    previousMoveFocus?.focus();
+  }
+  moveModal.querySelector('.modal-close-btn').addEventListener('click', closeMoveModal);
+  moveModal.querySelector('.move-cancel').addEventListener('click', closeMoveModal);
+  moveModal.addEventListener('click', e => { if (e.target === moveModal) closeMoveModal(); });
+  moveModal.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMoveModal(); }
+    trapDialogFocus(moveModal, e);
+  });
+  function openMoveTracks(sourceAlbumId = selectedLibraryAlbumId, trackId = null) {
+    cancelScrollPlay();
+    previousMoveFocus = document.activeElement.closest('details')?.querySelector('summary') || document.activeElement;
+    const tracks = audioEngine.getAllTracks().filter(t => trackId ? t.id === trackId : !sourceAlbumId || t.albumId === sourceAlbumId);
+    moveAll.parentElement.hidden = Boolean(trackId);
+    byId('move-tracks-title').textContent = trackId ? 'Переместить трек' : 'Переместить треки';
+    moveList.replaceChildren();
+    for (const track of tracks) {
+      const label = document.createElement('label');
+      label.className = 'move-track-row';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox'; checkbox.name = 'track'; checkbox.value = track.id;
+      checkbox.hidden = Boolean(trackId);
+      checkbox.checked = Boolean(trackId) || (managing() && selection.has(track.id));
+      const details = document.createElement('span');
+      const title = document.createElement('strong'); title.textContent = track.title;
+      const album = document.createElement('small'); album.textContent = `${track.artist} · ${track.albumTitle}`;
+      details.append(title, album); label.append(checkbox, details); moveList.append(label);
+    }
+    moveTarget.replaceChildren(...audioEngine.albums.filter(a => a.id !== sourceAlbumId).map(a => {
+      const option = document.createElement('option'); option.value = a.id; option.textContent = a.title; return option;
+    }));
+    moveList.dispatchEvent(new Event('change'));
+    moveFeedback.textContent = !tracks.length ? 'В этом альбоме пока нет треков.' : !moveTarget.options.length ? 'Сначала создайте ещё один альбом.' : '';
+    moveForm.querySelector('[type="submit"]').disabled = !tracks.length || !moveTarget.options.length;
+    appContainer.inert = true;
+    moveModal.classList.add('active');
+    moveModal.querySelector('.modal-close-btn').focus();
+  }
+  moveLibraryBtn.addEventListener('click', () => openMoveTracks());
+
+  async function deleteLibraryAlbum(album) {
+    const archive = library.mode === 'browser' ? 'Треки будут сохранены в архиве браузера.' : 'Его папка и файлы будут сохранены в library/.trash.';
+    if (!window.confirm(`Удалить альбом «${album.title}» из медиатеки?\n\nТреков: ${album.tracks.length}. ${archive}`)) return;
+    libraryBusy = true;
+    updateLibraryTools();
+    try {
+      await library.deleteAlbum(album.id);
+      drafts.delete(album.id);
+      if (selectedLibraryAlbumId === album.id) selectedLibraryAlbumId = '';
+      updateTrackUI(audioEngine.getCurrentTrack());
+      renderCurrentSidebarView();
+      showToast(`Альбом «${album.title}» удалён из медиатеки`);
+    } catch (error) { showToast(error.message); }
+    finally { libraryBusy = false; updateLibraryTools(); }
+  }
+  moveAll.addEventListener('change', () => { moveList.querySelectorAll('input').forEach(input => input.checked = moveAll.checked); });
+  moveList.addEventListener('change', () => {
+    const checks = [...moveList.querySelectorAll('input')];
+    const count = checks.filter(c => c.checked).length;
+    moveAll.checked = count === checks.length && count > 0;
+    moveAll.indeterminate = count > 0 && count < checks.length;
+  });
+  moveForm.addEventListener('submit', async e => {
+    e.preventDefault();
+    const ids = [...moveList.querySelectorAll('input:checked')].map(input => input.value);
+    if (!ids.length) { moveFeedback.textContent = 'Выберите хотя бы один трек.'; return; }
+    if (libraryBusy || !libraryReady) return;
+    libraryBusy = true;
+    updateLibraryTools();
+    moveForm.querySelectorAll('button, input, select').forEach(el => el.disabled = true);
+    moveFeedback.textContent = 'Перемещение файлов…';
+    try {
+      const targetId = moveTarget.value;
+      await library.move(ids, targetId);
+      tagFilter.value = '';
+      selectedLibraryAlbumId = targetId;
+      moveModal.classList.remove('active');
+      appContainer.inert = false;
+      switchSidebarTab(managing() ? 'albums' : 'tracks');
+      showToast(`Перемещено треков: ${ids.length}`);
+      (managing() ? byId('manage-upload') : albumSelect.hidden ? sidebarTabs[1] : albumSelect).focus();
+    } catch (error) { moveFeedback.textContent = error.message; }
+    finally {
+      libraryBusy = false;
+      moveForm.querySelectorAll('button, input, select').forEach(el => el.disabled = false);
+      updateLibraryTools();
+    }
+  });
+
+  function setSlider(slider, fraction) {
+    slider.value = Math.max(0, Math.min(1, fraction));
+    slider.style.setProperty('--level', `${Number(slider.value) * 100}%`);
+  }
+
+  const arc = byId('remaining-arc');
+  const marker = byId('ring-marker');
+  const ring = byId('ring-hit');
+  let drag = null;
+  let ringFrame = null;
+  let synthTick = 0;
+
+  function drawRing(fraction) {
+    arc.setAttribute('stroke-dashoffset', -fraction);
+    marker.setAttribute('transform', 'rotate(' + fraction * 360 + ' 200 200)');
+  }
+
+  // Keep the SVG on the playback clock between sparse media timeupdate events.
+  function animateRing() {
+    const track = audioEngine.getCurrentTrack();
+    if (!drag && timelineDuration && track) {
+      if (track.type === 'file' && audioEngine.loadedTrackId === track.id) {
+        drawRing(Math.min(1, media.currentTime / timelineDuration));
+      } else if (track.type === 'procedural') {
+        const step = 15 / (track.bpm || 110);
+        const elapsed = Math.min(step, (performance.now() - synthTick) / 1000);
+        drawRing(Math.min(1, (audioEngine.proceduralCurrentTime + elapsed) / timelineDuration));
+      }
+    }
+    ringFrame = requestAnimationFrame(animateRing);
+  }
+
+  function updateTimeline(position, duration) {
+    timelineDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
+    timeline.disabled = !timelineDuration;
+    setSlider(timeline, timelineDuration ? position / timelineDuration : 0);
+    if (ringFrame === null || drag) drawRing(Number(timeline.value));
+    const currentTime = formatTime(position);
+    usePlayer.setState({currentTime,totalTime:formatTime(timelineDuration)})
+    timeline.setAttribute('aria-valuetext', currentTime);
+  }
+
+  function updateTrackUI(track, preserveTime = false) {
+    updateAlbumArtwork(track);
+    usePlayer.setState({trackId:track?.id || '',title:track?.title || (centerId ? 'Альбом пуст' : 'Выберите трек в медиатеке'),artist:track?.artist || ''})
+    if (preserveTime) return;
+    drag = null;
+    if (track?.type === 'file' && audioEngine.loadedTrackId !== track.id) {
+      media.preload = 'metadata';
+      media.src = track.url;
+      audioEngine.loadedTrackId = track.id;
+    }
+    updateTimeline(0, track?.type === 'procedural' ? track.duration : 0);
+    if (track?.type === 'file' && media.readyState >= 1) updateFileTimeline();
+    if (!timelineDuration && track?.type === 'file' && Number.isFinite(track.duration) && track.duration > 0) {
+      usePlayer.setState({totalTime:formatTime(track.duration)})
+    }
+
+    const index = drumItems.findIndex(item => item.id === track?.id);
+    if (index >= 0) {
+      activeDrumIndex = index;
+      drumButtons[index].row.scrollIntoView({block: 'nearest'});
+    }
+    updateDrumLayout();
+  }
+
+  function updatePlayButton(playing) {
+    cancelAnimationFrame(ringFrame);
+    ringFrame = null;
+    if (playing) {
+      synthTick = performance.now();
+      ringFrame = requestAnimationFrame(animateRing);
+    } else {
+      updateFileTimeline();
+    }
+    if (playing) updateAlbumArtwork();
+    usePlayer.setState({playing})
+    const label = playing ? 'Пауза' : 'Воспроизвести';
+    const cover = byId('cover-play');
+    if (cover && !managing()) {
+      cover.title = label;
+      cover.setAttribute('aria-label', label);
+    }
+  }
+
+  const media = audioEngine.audioElement;
+  function updateFileTimeline() {
+    const track = audioEngine.getCurrentTrack();
+    if (!drag && track?.type === 'file' && audioEngine.loadedTrackId === track.id && Number.isFinite(media.duration)) {
+      updateTimeline(media.currentTime, media.duration);
+    }
+  }
+
+  // Twelve o'clock is the shared boundary between the beginning and the end.
+  function seekOnRing(event) {
+    const rect = ring.ownerSVGElement.getBoundingClientRect();
+    const x = event.clientX - rect.left - rect.width / 2;
+    const y = event.clientY - rect.top - rect.height / 2;
+    if (Math.hypot(x, y) < rect.width * .15) return;
+    let fraction = (Math.atan2(x, -y) / (2 * Math.PI) + 1) % 1;
+    if (drag.last != null && Math.abs(fraction - drag.last) > .5) {
+      fraction = drag.last > .5 ? 1 : 0;
+    }
+    drag.last = fraction;
+    timeline.value = fraction;
+    timeline.dispatchEvent(new Event('input'));
+  }
+  ring.addEventListener('pointerdown', event => {
+    if (timeline.disabled || event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    ring.setPointerCapture(event.pointerId);
+    timeline.focus({preventScroll: true});
+    drag = {id: event.pointerId, last: null};
+    seekOnRing(event);
+  });
+  ring.addEventListener('pointermove', event => {
+    if (drag?.id === event.pointerId) seekOnRing(event);
+  });
+  ring.addEventListener('lostpointercapture', () => { drag = null; });
+  timeline.addEventListener('keydown', event => {
+    const delta = {ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5}[event.key];
+    if (!delta || !timelineDuration) return;
+    event.preventDefault();
+    timeline.value = Number(timeline.value) + delta / timelineDuration;
+    timeline.dispatchEvent(new Event('input'));
+  });
+  timeline.addEventListener('input', () => {
+    const fraction = Number(timeline.value);
+    synthTick = performance.now();
+    audioEngine.seek(fraction);
+    updateTimeline(fraction * timelineDuration, timelineDuration);
+  });
+
+
+  audioEngine.onError = showToast;
+  audioEngine.onTrackChange = track => updateTrackUI(track);
+  audioEngine.onPlayStateChange = updatePlayButton;
+  audioEngine.onTimeUpdate = (position, duration) => {
+    if (audioEngine.getCurrentTrack()?.type === 'procedural') {
+      synthTick = performance.now();
+      if (!drag) updateTimeline(position, duration);
+    } else updateFileTimeline();
+  };
+  media.addEventListener('loadedmetadata', updateFileTimeline);
+  media.addEventListener('durationchange', updateFileTimeline);
+
+  function toggleUI() {
+    const hidden = appContainer.classList.toggle('ui-hidden');
+    if (hidden) showOptions(null);
+    appContainer.inert = hidden;
+    showUiBtn.hidden = !hidden;
+    (hidden ? showUiBtn : sidebarToggle).focus();
+  }
+
+  showUiBtn.addEventListener('click', toggleUI);
+  fullscreenBtn.hidden = !document.fullscreenEnabled;
+  fullscreenBtn.addEventListener('click', () => {
+    if (!document.fullscreenEnabled) return;
+    const result = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    result.catch(() => {});
+  });
+  document.addEventListener('fullscreenchange', () => {
+    const label = document.fullscreenElement ? 'Выйти из полного экрана' : 'Полный экран';
+    fullscreenBtn.setAttribute('aria-label', label);
+    fullscreenBtn.title = `${label} (F)`;
+  });
+  byId('btn-info').addEventListener('click', () => openDialog(infoModal, byId('modal-close')));
+
+  window.addEventListener('keydown', event => {
+    const dialog = document.querySelector('.modal-overlay.active:not([inert])');
+    if (dialog) {
+      if (event.key === 'Escape' && dialog !== moveModal) closeDialog(dialog);
+      return;
+    }
+    if (event.key === 'Escape') {
+      const options = document.querySelector('details.options[open]');
+      if (options) {
+        options.open = false;
+        options.querySelector('summary').focus();
+      } else if (managing()) {
+        if (!desktop.matches && mobilePanel !== -1) {
+          panelButtons[mobilePanel].focus();
+          mobilePanel = -1;
+          animateLayout(refreshPanels);
+        } else closeManager();
+      } else if (!desktop.matches && !appSidebar.inert) {
+        setSidebarOpen(false);
+        sidebarToggle.focus();
+      }
+      return;
+    }
+    if (managing()) {
+      if (byId('album-gallery').inert || event.target.closest('input, textarea, select') || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        stepAlbum(event.key === 'ArrowLeft' ? -1 : 1);
+      }
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey || event.target.closest('input, select, textarea')) return;
+    if (['Space', 'Enter'].includes(event.code) && event.target.closest('button, summary')) return;
+
+    if (['ArrowLeft', 'ArrowRight'].includes(event.code) && !appContainer.inert &&
+        (desktop.matches || appSidebar.inert) && !event.target.closest('.options')) {
+      event.preventDefault();
+      stepAlbum(event.code === 'ArrowLeft' ? -1 : 1);
+    } else if (event.code === 'Space') {
+      event.preventDefault();
+      playBtn.click();
+    } else if (event.code === 'KeyH' && !event.repeat) {
+      toggleUI();
+    } else if (event.code === 'KeyM' && !event.repeat) {
+      volumeBtn.click();
+    } else if (event.code === 'KeyF' && !event.repeat) {
+      fullscreenBtn.click();
+    } else if (!appContainer.inert && !appSidebar.inert && currentSidebarTab !== 'albums' &&
+        !event.target.closest('.options')) {
+      if (event.code === 'ArrowUp' || event.code === 'ArrowDown') {
+        event.preventDefault();
+        spinDrum(event.code === 'ArrowUp' ? -1 : 1);
+      } else if (event.code === 'Enter') {
+        selectDrumTrack(activeDrumIndex);
+      }
+    }
+  });
+
+  switchSidebarTab('tracks');
+  setSidebarOpen(desktop.matches);
+  libraryStatus.textContent = 'Подключение медиатеки…';
+  renderCurrentSidebarView();
+  try {
+    await library.init();
+    libraryReady = true;
+    libraryStatus.textContent = '';
+    renderCurrentSidebarView();
+    updateTrackUI(audioEngine.getCurrentTrack());
+  } catch (error) {
+    libraryStatus.textContent = error.message;
+  }
+}
