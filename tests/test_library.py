@@ -121,6 +121,27 @@ class LibraryIntegrationTests(unittest.TestCase):
         self.assertEqual((status, body), (206, payload[-4:]))
         self.assertEqual(self.request(stable_url, method='GET', headers={'Range': 'bytes=9000-'})[0], 416)
 
+    def test_tag_rename_preserves_assignments_and_rejects_collisions(self):
+        self.post('/api/tags', {'name': 'Live'})
+        self.post('/api/tags', {'name': 'Jazz'})
+        for title in ['One', 'Two']:
+            album_id = self.post('/api/albums', {'title': title, 'tags': ['Live']})['albumId']
+            self.assertEqual(self.request('/api/upload/' + album_id + '?name=a.wav', b'RIFFdata')[0], 200)
+            track = self.server.library.album(album_id)['tracks'][0]
+            self.post('/api/tracks/tags', {'trackId': track['id'], 'tags': ['Jazz', 'Live']})
+        for name in [' jazz ', ' ', 'x' * 49]:
+            self.assertEqual(self.request('/api/tags/rename', {'old': 'Live', 'name': name})[0], 400)
+        self.post('/api/tags/rename', {'old': 'Live', 'name': 'LIVE'})
+        self.post('/api/tags/rename', {'old': 'LIVE', 'name': '  На   сцене '})
+        library = module.Library(self.temp.name)
+        self.assertEqual(library.tags, ['На сцене', 'Jazz'])
+        for album in library.albums:
+            self.assertEqual(album['tags'], ['На сцене'])
+            self.assertEqual(album['tracks'][0]['tags'], ['Jazz', 'На сцене'])
+            metadata = json.loads((library.folder(album) / 'album.json').read_text(encoding='utf8'))
+            self.assertEqual(metadata['tags'], album['tags'])
+            self.assertEqual(metadata['tracks'][0]['tags'], album['tracks'][0]['tags'])
+
     def test_album_covers_and_reusable_track_tags_survive_restart(self):
         prefix = 'data:image/jpeg;base64,'
         created = self.post('/api/albums', {'title': 'Square', 'cover': prefix + '/9j/4P/Z'})

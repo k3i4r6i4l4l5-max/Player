@@ -186,12 +186,17 @@ class Library:
             except OSError:
                 pass
 
-    def add_tag(self, name):
+    @staticmethod
+    def tag_name(name):
         if not isinstance(name, str):
             raise ValueError('Введите название тега')
         name = ' '.join(name.split())
         if not 0 < len(name) <= 48:
             raise ValueError('Введите название тега (до 48 символов)')
+        return name
+
+    def add_tag(self, name):
+        name = self.tag_name(name)
         existing = next((tag for tag in self.tags if tag.lower() == name.lower()), None)
         if existing:
             return existing
@@ -200,6 +205,44 @@ class Library:
             self.save_index()
         except OSError:
             self.tags.pop()
+            raise
+        return name
+
+    def rename_tag(self, old, name):
+        name = self.tag_name(name)
+        known = set(self.tags)
+        for album in self.albums:
+            known.update(album.get('tags', []))
+        if not isinstance(old, str) or old not in known:
+            raise ValueError('Тег не найден')
+        if name == old:
+            return name
+        if any(tag != old and tag.lower() == name.lower() for tag in known):
+            raise ValueError('Тег с таким названием уже есть')
+
+        previous = self.tags
+        self.tags = [name if tag == old else tag for tag in previous]
+        if old not in previous:
+            self.tags.append(name)
+        changes, written = [], []
+        try:
+            for album in self.albums:
+                affected = False
+                for item in [album, *album['tracks']]:
+                    if old in item.get('tags', []):
+                        changes.append((item, item['tags']))
+                        item['tags'] = [name if tag == old else tag for tag in item['tags']]
+                        affected = True
+                if affected:
+                    self.save_album_metadata(album)
+                    written.append(album)
+            self.save_index()
+        except OSError:
+            self.tags = previous
+            for item, tags in changes:
+                item['tags'] = tags
+            for album in written:
+                self.save_album_metadata(album)
             raise
         return name
 
@@ -503,6 +546,8 @@ class Handler(SimpleHTTPRequestHandler):
                         library.edit_album(data)
                     elif route.path == '/api/tags':
                         extra['tag'] = library.add_tag(data['name'])
+                    elif route.path == '/api/tags/rename':
+                        extra['tag'] = library.rename_tag(data['old'], data['name'])
                     elif route.path == '/api/tracks/tags':
                         library.set_track_tags(data['trackId'], data['tags'])
                     elif route.path in ('/api/tracks/edit', '/api/tracks/delete', '/api/tracks/copy'):

@@ -146,11 +146,31 @@ class LibraryStore {
       const album = state.albums.find(album => album.id === body.albumId);
       if (!album) throw new Error('Альбом не найден');
       this.editBrowserAlbum(album, body, files);
-    } else if (path === '/api/tags') {
+    } else if (path === '/api/tags' || path === '/api/tags/rename') {
       const name = body.name.trim().replace(/\s+/g, ' ');
       if (!name || [...name].length > 48) throw new Error('Введите название тега (до 48 символов)');
-      tag = state.tags.find(tag => tag.toLowerCase() === name.toLowerCase()) || name;
-      if (!state.tags.includes(tag)) state.tags.push(tag);
+      if (path === '/api/tags/rename') {
+        const {old} = body;
+        const known = [...state.tags, ...state.albums.flatMap(album => album.tags || [])];
+        if (!known.includes(old)) throw new Error('Тег не найден');
+        if (name !== old && known.some(t => t !== old && t.toLowerCase() === name.toLowerCase())) {
+          throw new Error('Тег с таким названием уже есть');
+        }
+        const rename = t => t === old ? name : t;
+        if (name !== old) {
+          state.tags = state.tags.map(rename);
+          if (!state.tags.includes(name)) state.tags.push(name);
+          for (const album of state.albums) {
+            for (const item of [album, ...album.tracks]) {
+              if (item.tags) item.tags = item.tags.map(rename);
+            }
+          }
+        }
+        tag = name;
+      } else {
+        tag = state.tags.find(tag => tag.toLowerCase() === name.toLowerCase()) || name;
+        if (!state.tags.includes(tag)) state.tags.push(tag);
+      }
     } else if (path === '/api/tracks/tags') {
       const track = state.albums.flatMap(album => album.tracks).find(track => track.id === body.trackId);
       if (!track) throw new Error('Трек не найден');
@@ -254,6 +274,13 @@ class LibraryStore {
   async addTag(name) {
     this.requireTagsAndCovers();
     const data = await this.request('/api/tags', {name});
+    this.applyResult(data);
+    return data.tag;
+  }
+
+  async renameTag(old, name) {
+    this.requireTagsAndCovers();
+    const data = await this.request('/api/tags/rename', {old, name});
     this.applyResult(data);
     return data.tag;
   }

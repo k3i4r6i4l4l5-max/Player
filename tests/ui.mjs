@@ -32,11 +32,29 @@ try {
  browser=await chromium.launch({executablePath});
  const page=await browser.newPage();
  page.setDefaultTimeout(4000);
+ async function checkTags(){
+   await page.click('#tags-open');
+   await page.fill('#tag-name','Jazz');
+   await page.click('#tag-create-form button');
+   await page.waitForSelector('#tag-edit-mode:enabled');
+   await page.click('#tag-edit-mode');
+   await page.selectOption('#tag-original','Jazz');
+   assert.equal(await page.inputValue('#tag-name'),'Jazz');
+   await page.fill('#tag-name','Live');
+   await page.click('#tag-create-form button');
+   await page.waitForSelector('#tag-list .tag-chip:has-text("Live")');
+   await page.click('#tags-modal .modal-close-btn');
+   await page.reload();
+   await page.click('#tags-open');
+   await page.waitForSelector('#tag-list .tag-chip:has-text("Live")');
+   await page.click('#tags-modal .modal-close-btn');
+ }
  const errors=[];
  page.on('pageerror',e=>{errors.push(e.message);console.error(e)});
  page.on('console',m=>{if(m.type()==='error')console.error(m.text())})
  await page.goto('http://127.0.0.1:'+String(port).trim());
  await page.waitForSelector('#btn-play:enabled');
+ await checkTags();
  await page.click('#btn-play');
  await page.waitForSelector('.player-card.playing');
  await page.click('#btn-shuffle');
@@ -77,6 +95,7 @@ try {
  await page.waitForSelector('#albums-grid-view .drum-empty');
  await page.goto(new URL('../dist/index.html',import.meta.url).href);
  await page.waitForSelector('#tags-open:enabled');
+ await checkTags();
  assert.deepEqual(errors,[]);
  console.log('Lado UI OK');
 }finally{server.stdin.end();await browser?.close()}

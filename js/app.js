@@ -950,18 +950,80 @@ export async function bindLibrary(audioEngine) {
     }
   }
 
+  const tagOriginal = byId('tag-original');
+  const editMode = byId('tag-edit-mode');
+  const addMode = byId('tag-add-mode');
+  const tagForm = byId('tag-create-form');
+  let editingTag = false;
+
+  function editableTags() {
+    return [...new Set([...library.tags, ...audioEngine.albums.flatMap(album => album.tags || [])])]
+      .sort(tagCollator.compare);
+  }
+
+  function setTagMode(edit, selected = '') {
+    editingTag = edit;
+    tagFeedback.textContent = '';
+    addMode.setAttribute('aria-pressed', String(!edit));
+    editMode.setAttribute('aria-pressed', String(edit));
+    editMode.disabled = !editableTags().length;
+    byId('tag-edit-fields').hidden = !edit;
+    byId('tag-track-title').hidden = edit;
+    byId('tag-track-actions').hidden = edit || !(tagTrack || pickingAlbumTags);
+    tagList.hidden = edit;
+    byId('tag-name-label').textContent = edit ? 'Новое название' : 'Новый тег';
+    tagForm.querySelector('button').textContent = edit ? 'Сохранить' : 'Добавить';
+    if (edit) {
+      tagOriginal.replaceChildren(new Option('Выберите тег', ''),
+        ...editableTags().map(name => new Option(name, name)));
+      tagOriginal.value = selected;
+    }
+    tagForm.hidden = edit && !selected;
+    tagName.value = selected;
+  }
+
+  addMode.onclick = () => {
+    if (editingTag) setTagMode(false);
+    tagName.focus();
+  };
+  editMode.onclick = () => {
+    if (!editingTag) setTagMode(true);
+    tagOriginal.focus();
+  };
+  tagOriginal.onchange = () => {
+    tagFeedback.textContent = '';
+    tagForm.hidden = !tagOriginal.value;
+    tagName.value = tagOriginal.value;
+    if (tagOriginal.value) tagName.select();
+  };
+
+  function refreshRenamedTag(old, name) {
+    const replace = tags => tags.map(tag => tag === old ? name : tag);
+    selectedTags = new Set(replace([...selectedTags]));
+    const field = byId('album-tags');
+    const index = albumFields.indexOf(field);
+    for (const draft of drafts.values()) {
+      draft.values[index] = JSON.stringify(replace(JSON.parse(draft.values[index])));
+    }
+    setAlbumTags(replace(JSON.parse(field.value || '[]')));
+    if (tagFilter.value === 'tag:' + old) {
+      updateLibraryTools();
+      tagFilter.value = 'tag:' + name;
+    }
+    if (managing() && search.value === old) search.value = name;
+    if (managing()) showAlbumResults();
+    else renderCurrentSidebarView();
+  }
+
   function openTagsDialog(track = null, album = false) {
     pickingAlbumTags = album;
     tagTrack = track;
     selectedTags = new Set(album ? JSON.parse(byId('album-tags').value) : track?.tags || []);
-    tagName.value = '';
-    tagFeedback.textContent = '';
+    setTagMode(false);
     byId('tags-title').textContent = album ? 'Теги альбома' : track ? 'Теги трека' : 'Теги медиатеки';
     const trackLabel = byId('tag-track-title');
     trackLabel.textContent = album ? 'Выберите теги и сохраните параметры альбома.' :
       track?.title || (managing() ? 'Выберите тег для поиска альбомов.' : 'Выберите тег для фильтрации треков.');
-    trackLabel.hidden = false;
-    byId('tag-track-actions').hidden = !track && !album;
     byId('save-track-tags').textContent = album ? 'Применить' : 'Сохранить';
     renderTagList();
     const firstCheck = tagList.querySelector('input');
@@ -970,23 +1032,35 @@ export async function bindLibrary(audioEngine) {
 
   function setTagDialogBusy(busy) {
     libraryBusy = busy;
-    tagsModal.querySelectorAll('button, input').forEach(control => {
+    tagsModal.querySelectorAll('button, input, select').forEach(control => {
       control.disabled = busy;
     });
+    editMode.disabled = busy || !editableTags().length;
     updateLibraryTools();
   }
 
-  byId('tag-create-form').addEventListener('submit', async event => {
+  tagForm.addEventListener('submit', async event => {
     event.preventDefault();
     if (libraryBusy) return;
     const name = tagName.value.trim();
-    if (!name) return;
+    if (!name) {
+      tagFeedback.textContent = 'Введите название тега';
+      return;
+    }
     tagFeedback.textContent = '';
     setTagDialogBusy(true);
     try {
-      const tag = await library.addTag(name);
-      if (tagTrack || pickingAlbumTags) selectedTags.add(tag);
-      tagName.value = '';
+      if (editingTag) {
+        const old = tagOriginal.value;
+        const tag = await library.renameTag(old, name);
+        refreshRenamedTag(old, tag);
+        setTagMode(false);
+        showToast('Название тега сохранено');
+      } else {
+        const tag = await library.addTag(name);
+        if (tagTrack || pickingAlbumTags) selectedTags.add(tag);
+        tagName.value = '';
+      }
       renderTagList();
     } catch (error) {
       tagFeedback.textContent = error.message;

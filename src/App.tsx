@@ -936,8 +936,17 @@ export function App() {
             </button>
           </div>
           <p className="tag-track-title" id="tag-track-title" hidden></p>
+          <div className="tag-modes" role="group" aria-label="Управление тегами">
+            <button type="button" id="tag-add-mode" aria-pressed="true">Добавить тег</button>
+            <button type="button" id="tag-edit-mode" aria-pressed="false">Редактировать тег</button>
+          </div>
+          <div id="tag-edit-fields" hidden>
+            <label htmlFor="tag-original">Какой тег изменить</label>
+            <select id="tag-original" />
+            <p id="tag-edit-note">Название изменится у всех треков и альбомов с этим тегом.</p>
+          </div>
           <form className="tag-create-form" id="tag-create-form">
-            <label htmlFor="tag-name">Новый тег</label>
+            <label id="tag-name-label" htmlFor="tag-name">Новый тег</label>
             <input
               type="text"
               id="tag-name"
