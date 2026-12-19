@@ -7,7 +7,7 @@ export function bindGlass() {
   // A click can start and finish between two paints. Give it a complete release.
   document.addEventListener('click', event => {
     const host = event.target.closest(controls);
-    if (!host || host.matches(':disabled') || reduced.matches) return;
+    if (!host || host.matches(':disabled, .album-arrow') || reduced.matches) return;
     animations.get(host)?.cancel();
     const compact = host.offsetWidth < 90;
     animations.set(host, host.animate([
@@ -31,7 +31,7 @@ export function bindGlass() {
   if (!engine) return;
   const {stepSpring, SPRINGS} = window.PlayerGlass;
   const surface = [1, 1, 1];
-  const buttons = document.querySelectorAll('.library-toggle, #library-action, #album-prev, #album-next');
+  const buttons = document.querySelectorAll('.library-toggle, #library-action');
   for (const host of buttons) {
 
     const canvas = document.createElement('canvas');

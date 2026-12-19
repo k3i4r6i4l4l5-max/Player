@@ -16,6 +16,8 @@ with tempfile.TemporaryDirectory() as root:
             wav.writeframes(bytes(160000))
         data.seek(0)
         library.upload(album['id'],'Song.wav',data,160044)
+        library.create({'title':'Second'})
+        library.create({'title':'Third'})
         print(http.server_port)
         thread=threading.Thread(target=http.serve_forever)
         thread.start()
@@ -46,6 +48,26 @@ try {
  await page.click('#btn-volume');
  await page.click('#btn-play');
  await page.waitForSelector('.player-card:not(.playing)');
+ for (const width of [1280,390]) {
+   await page.setViewportSize({width,height:800});
+   const arrow=page.locator('#album-next');
+   if(width===390) await page.reload();
+   await arrow.waitFor({state:'visible'});
+   const box=await arrow.boundingBox();
+   assert.ok(box.width>=44 && box.height>100);
+   const before=await page.textContent('#album-frame-title');
+   const titles=await arrow.evaluate(button=>{
+     const title=()=>document.querySelector('#album-frame-title').textContent;
+     return Array.from({length:3},()=>{button.click();return title()});
+   });
+   assert.equal(new Set(titles).size,3);
+   assert.equal(titles[2],before);
+   await page.mouse.click(box.x+box.width/2,box.y+10);
+   assert.equal(await page.textContent('#album-frame-title'),titles[0]);
+   await page.keyboard.press('ArrowLeft');
+   assert.equal(await page.textContent('#album-frame-title'),before);
+ }
+ await page.setViewportSize({width:1280,height:800});
  await page.click('#album-menu');
  await page.waitForSelector('.managing');
  const search=page.locator('#sidebar-search-input');

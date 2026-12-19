@@ -77,27 +77,28 @@ test('stale file-play completion cannot change paused state', async () => {
   assert.equal(engine.isPlaying, false); assert.deepEqual(states, [false]);
 });
 
-test('rapid drum scroll starts only the final selected track; cancellation stops autoplay', () => {
+test('each arrow press immediately selects a track unless the sidebar is inert', () => {
   const source = fs.readFileSync(path.join(__dirname, '../js/app.js'), 'utf8');
-  const start = source.indexOf('  let scrollPlayTimer;');
+  const start = source.indexOf('  function spinDrum');
   const end = source.indexOf('  function emptyState', start);
   assert.ok(start >= 0 && end > start);
-  const pending = new Map(); let next = 0; const played = [];
+  const played = [];
   const context = vm.createContext({
     drumItems: [{id:'a'}, {id:'b'}, {id:'c'}], activeDrumIndex: 0, currentSidebarTab: 'tracks',
     appSidebar: {inert: false}, drumViewport: {contains: () => false}, document: {},
     updateDrumLayout() {}, playDrumTick() {},
-    selectDrumTrack(index, fromScroll) { played.push([index, fromScroll]); },
-    setTimeout(fn) { const id = ++next; pending.set(id, fn); return id; },
-    clearTimeout(id) { pending.delete(id); }
+    selectDrumTrack(index, fromScroll) { played.push([index, fromScroll]); }
   });
   vm.runInContext(source.slice(start, end), context);
-  context.spinDrum(1); context.spinDrum(1);
-  assert.deepEqual(played, []); assert.equal(pending.size, 1);
-  [...pending.values()][0](); assert.deepEqual(played, [[2, true]]);
-  pending.clear(); context.spinDrum(1); context.cancelScrollPlay(); assert.equal(pending.size, 0);
+  context.spinDrum(1);
+  assert.deepEqual(played, [[1, true]]);
+  context.spinDrum(1);
+  context.spinDrum(1);
+  context.spinDrum(-1);
+  assert.deepEqual(played, [[1, true], [2, true], [0, true], [2, true]]);
   context.appSidebar.inert = true;
-  context.spinDrum(1); assert.equal(pending.size, 0);
+  context.spinDrum(1);
+  assert.equal(played.length, 4);
 });
 
 test('deleting the playing album stops playback and allows an empty library', () => {

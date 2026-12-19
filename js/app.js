@@ -74,7 +74,6 @@ export async function bindLibrary(audioEngine) {
 
   const dialogFocus = new WeakMap();
   function openDialog(dialog, focus) {
-    cancelScrollPlay();
     dialogFocus.set(dialog, document.activeElement.closest('details')?.querySelector('summary') || document.activeElement);
     if (dialog === tagsModal && createAlbumModal.classList.contains('active')) createAlbumModal.inert = true;
     showOptions(null);
@@ -123,7 +122,6 @@ export async function bindLibrary(audioEngine) {
   });
 
   function setSidebarOpen(open) {
-    cancelScrollPlay();
     if (!open && appSidebar.contains(document.activeElement)) sidebarToggle.focus();
     appContainer.classList.toggle('sidebar-open', open);
     appSidebar.inert = !open;
@@ -319,7 +317,6 @@ export async function bindLibrary(audioEngine) {
   }
 
   function selectDrumTrack(index, fromScroll = false) {
-    cancelScrollPlay();
     const track = drumItems[index];
     if (!track || managing()) return;
     if (!desktop.matches && !fromScroll) setSidebarOpen(false);
@@ -343,11 +340,6 @@ export async function bindLibrary(audioEngine) {
     if (!wasPlaying) audioEngine.play();
   }
 
-  let scrollPlayTimer;
-  function cancelScrollPlay() {
-    clearTimeout(scrollPlayTimer);
-  }
-
   function spinDrum(direction) {
     if (appSidebar.inert || currentSidebarTab === 'albums' || drumItems.length < 2) return;
     const focused = drumViewport.contains(document.activeElement);
@@ -356,8 +348,7 @@ export async function bindLibrary(audioEngine) {
     activeDrumIndex = index;
     updateDrumLayout(true);
     if (focused) drumButtons[activeDrumIndex].play.focus({preventScroll: true});
-    cancelScrollPlay();
-    scrollPlayTimer = setTimeout(() => selectDrumTrack(index, true), 160);
+    selectDrumTrack(index, true);
   }
 
   function emptyState(title, message = '') {
@@ -534,7 +525,6 @@ export async function bindLibrary(audioEngine) {
   }
 
   function renderCurrentSidebarView() {
-    cancelScrollPlay();
     updateAlbumArtwork();
     clearSearch.hidden = !search.value;
     updateLibraryTools();
@@ -625,7 +615,6 @@ export async function bindLibrary(audioEngine) {
   // Adapted from the supplied Originkit Coverflow. Keep each cover's DOM node
   // between selections so CSS can interpolate its full 3D transform.
   let centerId = null;
-  let lockedUntil = 0;
   let hideNeighbors;
   const covers = new Map();
 
@@ -664,7 +653,7 @@ export async function bindLibrary(audioEngine) {
         card.addEventListener('click', () => {
           if (managing() && centerId === album.id) stepAlbum(1);
           else if (centerId === album.id) playBtn.click();
-          else chooseAlbum(album.id, true);
+          else chooseAlbum(album.id);
         });
         deck.append(card);
         covers.set(album.id, card);
@@ -695,18 +684,14 @@ export async function bindLibrary(audioEngine) {
     }
   }
 
-  function chooseAlbum(id, animate = false, reveal = false) {
+  function chooseAlbum(id, reveal = false) {
     const album = audioEngine.getAlbum(id);
-    if (!album || libraryBusy || (animate && performance.now() < lockedUntil)) return;
-    if (animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      lockedUntil = performance.now() + 600;
-      if (reveal && !managing()) {
-        clearTimeout(hideNeighbors);
-        deck.classList.add('show-neighbors');
-        hideNeighbors = setTimeout(() => deck.classList.remove('show-neighbors'), 600);
-      }
+    if (!album || libraryBusy) return;
+    if (reveal && !managing() && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      clearTimeout(hideNeighbors);
+      deck.classList.add('show-neighbors');
+      hideNeighbors = setTimeout(() => deck.classList.remove('show-neighbors'), 240);
     }
-    cancelScrollPlay();
     selectedLibraryAlbumId = id;
     tagFilter.value = '';
     if (managing()) {
@@ -735,7 +720,7 @@ export async function bindLibrary(audioEngine) {
     const albums = audioEngine.albums;
     if (albums.length < 2) return;
     const index = albums.findIndex(a => a.id === centerId);
-    chooseAlbum(albums[(index + direction + albums.length) % albums.length].id, true, reveal);
+    chooseAlbum(albums[(index + direction + albums.length) % albums.length].id, reveal);
   }
   byId('album-prev').addEventListener('click', () => stepAlbum(-1));
   byId('album-next').addEventListener('click', () => stepAlbum(1));
@@ -1106,7 +1091,6 @@ export async function bindLibrary(audioEngine) {
       (audioEngine.albums.length === 1 && audioEngine.albums[0].id);
     if (!destination) return;
     event.preventDefault();
-    cancelScrollPlay();
     showOptions(null);
     origin = row?.querySelector('.drum-item-play') || card || sidebarToggle;
     for (const button of menu.children) {
@@ -1240,7 +1224,6 @@ export async function bindLibrary(audioEngine) {
     trapDialogFocus(moveModal, e);
   });
   function openMoveTracks(sourceAlbumId = selectedLibraryAlbumId, trackId = null) {
-    cancelScrollPlay();
     previousMoveFocus = document.activeElement.closest('details')?.querySelector('summary') || document.activeElement;
     const tracks = audioEngine.getAllTracks().filter(t => trackId ? t.id === trackId : !sourceAlbumId || t.albumId === sourceAlbumId);
     moveAll.parentElement.hidden = Boolean(trackId);

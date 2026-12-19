@@ -413,7 +413,7 @@ function CoverClock() {
         ></div>
         <button
           id="album-prev"
-          className="icon-btn"
+          className="album-arrow"
           aria-label="Предыдущий альбом"
           title="Предыдущий альбом (←)"
           hidden
@@ -432,7 +432,7 @@ function CoverClock() {
         </button>
         <button
           id="album-next"
-          className="icon-btn"
+          className="album-arrow"
           aria-label="Следующий альбом"
           title="Следующий альбом (→)"
           hidden
@@ -727,7 +727,7 @@ function Library() {
           <div className="gallery-controls">
             <button
               id="gallery-prev"
-              className="icon-btn"
+              className="album-arrow"
               aria-label="Предыдущий альбом"
             >
               <svg
@@ -745,7 +745,7 @@ function Library() {
             </div>
             <button
               id="gallery-next"
-              className="icon-btn"
+              className="album-arrow"
               aria-label="Следующий альбом"
             >
               <svg
