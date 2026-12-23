@@ -16,7 +16,7 @@ function setup() {
   }
   const context = vm.createContext({ window: {}, Audio, console: {warn() {}}, Uint8Array,
     setInterval(fn) { timers.push(fn); return timers.length; }, clearInterval() {}, location: { protocol: 'http:' } });
-  for (const file of ['audio.js', 'library.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), context);
+  for (const file of ['player/audio.js', 'library/libraryStore.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../src', file), 'utf8'), context);
   const engine = new context.window.AudioEngine();
   engine.ctx = { state: 'running' };
   engine.initContext = () => {};
@@ -78,7 +78,7 @@ test('stale file-play completion cannot change paused state', async () => {
 });
 
 test('each arrow press immediately selects a track unless the sidebar is inert', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../js/app.js'), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '../src/library/bindLibrary.js'), 'utf8');
   const start = source.indexOf('  function spinDrum');
   const end = source.indexOf('  function emptyState', start);
   assert.ok(start >= 0 && end > start);

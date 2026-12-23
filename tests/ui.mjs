@@ -66,6 +66,9 @@ try {
  await page.click('#btn-volume');
  await page.click('#btn-play');
  await page.waitForSelector('.player-card:not(.playing)');
+ await page.waitForSelector('#timeline-track:enabled', {state:'attached'});
+ await page.locator('#timeline-track').press('ArrowRight');
+ await page.waitForFunction(() => Number(document.querySelector('#timeline-track').value) >= 0.49);
  for (const width of [1280,390]) {
    await page.setViewportSize({width,height:800});
    const arrow=page.locator('#album-next');
