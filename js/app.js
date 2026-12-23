@@ -1,5 +1,6 @@
-import {showToast, useSearch} from '../src/LibraryFeedback'
-import {usePlayer} from '../src/player'
+import {showToast} from '../src/feedback/Toasts'
+import {useSearch} from '../src/library/AlbumResults'
+import {usePlayer} from '../src/player/store'
 export async function bindLibrary(audioEngine) {
   const byId = id => document.getElementById(id);
   const library = new window.LibraryStore(audioEngine);

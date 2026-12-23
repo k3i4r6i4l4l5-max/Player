@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import "../js/audio.js";
+import "../../js/audio.js";
 
 type Repeat = "all" | "one" | "off";
 interface AudioEngine {
