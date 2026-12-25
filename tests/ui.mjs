@@ -54,27 +54,51 @@ try {
  page.on('console',m=>{if(m.type()==='error')console.error(m.text())})
  await page.goto('http://127.0.0.1:'+String(port).trim());
  await page.waitForSelector('#btn-play:enabled');
- const downloads = page.locator('#downloads-modal');
+ const downloads = page.locator('#tracks-panel');
+ let requestedTitle;
  await page.route('**/api/downloads/*', route => {
    const action = route.request().url().split('/').pop();
+   if (action === 'start') requestedTitle = route.request().postDataJSON().title;
    const json = action === 'preview' ? {title:'Test video',channel:'Test',duration:91,
      url:'https://youtu.be/0123456789A',embedUrl:'about:blank',thumbnail:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>'}
      : action === 'start' ? {id:'test',state:'loading'} : {state:'done',file:'test.mp3'};
    return route.fulfill({json});
  });
- await page.click('#downloads-open');
+ await page.click('#tracks-open');
+ assert.equal(await page.textContent('#library-title'),'Треки');
+ await page.click('#tracks-loose');
+ await page.waitForSelector('.drum-empty');
+ const chooser = page.waitForEvent('filechooser');
+ await page.click('#local-import');
+ await (await chooser).setFiles({name:'Artist - Example.wav',mimeType:'audio/wav',buffer:Buffer.from('RIFFdata')});
+ await page.waitForSelector('.drum-item-title:has-text("Example")');
+ await page.click('.track-more');
+ await page.click('#track-menu [data-action=move]');
+ await page.click('.move-tracks-form [type=submit]');
+ await page.waitForSelector('.move-tracks-form',{state:'hidden'});
+ await page.click('#tracks-all');
+ assert.equal(await page.locator('.drum-item').count(),2);
+ await page.click('#download-open');
  await page.fill('#download-url','https://youtu.be/0123456789A');
+ await page.waitForSelector('#download-title');
+ assert.equal(await page.inputValue('#download-title'),'Test video');
+ await page.fill('#download-title','Другой трек');
+ await page.click('.reset-title');
+ assert.equal(await page.inputValue('#download-title'),'Test video');
+ await page.fill('#download-title','Мой трек');
  await downloads.locator('.download-cover').click();
  await downloads.locator('iframe').waitFor();
  await downloads.locator('select').selectOption('mp3');
  await downloads.locator('.btn-primary').click();
  await downloads.locator('progress').waitFor();
- await downloads.locator('.modal-close-btn').click();
+ assert.equal(requestedTitle,'Мой трек');
+ await page.click('#albums-back');
  await downloads.locator('iframe').waitFor({state:'detached'});
- await page.click('#downloads-open');
+ await page.click('#download-open');
  await downloads.getByText(/test\.mp3/).waitFor();
  await page.keyboard.press('Escape');
  await downloads.waitFor({state:'hidden'});
+ await page.keyboard.press('Escape');
  await page.unroute('**/api/downloads/*');
  await checkTags();
  await page.click('#btn-play');

@@ -138,7 +138,7 @@ button:disabled, input:disabled { cursor: default; opacity: .42; }
 #repeat-mode { color: var(--muted); font-size: 11px; }
 #btn-info { margin-top: 3px; border-top: 1px solid var(--line); }
 
-.library-tools select, .library-tag-filter, .modal-card select {
+.library-tools select, .library-tag-filter, #tracks-panel select, .modal-card select {
   min-width: 0;
   min-height: 40px;
   color: var(--text);
@@ -478,7 +478,7 @@ button, summary { transition: background-color var(--motion), color var(--motion
 .sidebar-header { display: grid; gap: 14px; grid-template-columns: minmax(0,1fr) }
 .library-heading h2 { font: 400 clamp(26px, 2.4vw, 34px)/1.1 var(--serif); letter-spacing: -.032em }
 .library-heading { justify-content: space-between; min-height: 40px; margin-bottom: 6px }
-.sidebar-nav-menu { display: grid; grid-template-columns: repeat(3,1fr); padding: 4px; background: #f3f3f2; border-radius: 13px }
+.sidebar-nav-menu { display: grid; grid-template-columns: repeat(2,1fr); padding: 4px; background: #f3f3f2; border-radius: 13px }
 .sidebar-tab-btn { font-weight: 600; height: 36px; font-size: 14px }
 .sidebar-tab-btn.active { color: var(--text); background: #ffffff; box-shadow: 0 2px 6px #0004 }
 .sidebar-search-box, .library-tools select, .library-options summary {
@@ -597,13 +597,12 @@ option { background: var(--raised) }
 .sidebar-nav-menu { position: relative; isolation: isolate; border-radius: 24px }
 .sidebar-nav-menu::before {
   content: ""; position: absolute; inset: 4px auto 4px 4px;
-  width: calc((100% - 8px) / 3); z-index: -1;
+  width: calc((100% - 8px) / 2); z-index: -1;
   background: white;
   box-shadow: 0 1px 4px #00000018;
   border-radius: 22px; transition: transform 270ms cubic-bezier(.2,.8,.25,1.08);
 }
 .sidebar-nav-menu:has([data-tab=tracks].active)::before { transform: translateX(100%) }
-.sidebar-nav-menu:has([data-tab=albums].active)::before { transform: translateX(200%) }
 .sidebar-tab-btn { border-radius: 20px }
 .sidebar-tab-btn.active { background: transparent; box-shadow: none }
 /* Shared glass follows the selected row even when titles wrap. */
@@ -1017,8 +1016,73 @@ option { background: var(--raised) }
   .top-header :is(.icon-btn,.library-toggle,#tags-open) { width: 32px; height: 34px; min-height: 34px }
 }
 
-#downloads-modal .modal-card { width: min(100%, 490px); grid-template-columns: minmax(0,1fr); font-size: 14px; overflow-wrap: anywhere }
-#downloads-modal :is(iframe, .download-cover) {
+/* Track library shares the player list, filters and playback controls. */
+#tracks-panel, .track-imports, .tracks-filters { display: none }
+.tracks-view :is(.scene-area,.player-card,.sidebar-nav-menu) { display: none }
+.tracks-view .main-stage { display: block }
+.tracks-view .app-sidebar {
+  height: 100%; max-height: none; width: min(100%, 1080px); margin-inline: auto;
+  padding: clamp(18px, 2.4vw, 32px); overflow: auto;
+}
+.tracks-view .sidebar-header {
+  grid-template-columns: auto minmax(160px,1fr) minmax(0,auto);
+  align-items: center; gap: 18px 14px;
+}
+.tracks-view .library-heading { grid-column: 1 / -1; margin: 0 }
+.tracks-view .library-title { display: flex; align-items: center; gap: 8px }
+.tracks-view .track-imports, .tracks-view .tracks-filters { display: flex; align-items: center; gap: 10px }
+.track-imports button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 40px; padding: 0 16px; font-size: 13px; font-weight: 600 }
+.tracks-view .tracks-filters { padding: 4px; background: #f3f3f2; border-radius: 24px; gap: 2px }
+.tracks-filters button { border: 0; border-radius: 20px; font-size: 13px; font-weight: 600; color: var(--muted); background: transparent; padding: 10px 14px; white-space: nowrap }
+.tracks-filters span { font-size: 12px; margin-left: 4px; color: #777773 }
+.tracks-filters button[aria-pressed=true] { color: var(--text); background: white; box-shadow: 0 1px 5px #00000014 }
+.tracks-view .library-tools { min-width: 0; max-width: 365px }
+.tracks-view .sidebar-search-box { min-width: 0 }
+.tracks-view #library-status { grid-column: 1 / -1 }
+.tracks-view .drum-item { padding-right: 10px; margin-bottom: 2px }
+.tracks-view .drum-item-play { display: grid; grid-template-columns: minmax(0,1fr) 80px 60px; gap: 12px }
+.track-format { color: var(--muted); font-size: 12px }
+.tracks-view .track-more { font-size: 18px }
+.tracks-view .app-sidebar.downloading { height: auto; max-height: 100% }
+.tracks-view .downloading :is(.sidebar-content-scroll,.track-imports,.tracks-filters,.sidebar-search-box,.library-tools) { display: none }
+.downloading #tracks-panel { display: block; margin-top: 20px; border-top: 1px solid var(--line); padding-top: 24px }
+.tracks-content { display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: 18px; font-size: 14px; overflow-wrap: anywhere; max-width: 590px; margin: 0 auto }
+.tracks-content:has(.video-preview) { grid-template-columns: minmax(0,1.12fr) minmax(0,1fr); column-gap: 32px; max-width: none }
+.video-preview { grid-column: 1; grid-row: 1 / span 7; display: flex; flex-direction: column; gap: 12px }
+.download-label { display: flex; justify-content: space-between; align-items: center; gap: 8px }
+.tracks-location { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.65 }
+.tracks-location button, .reset-title { border: 0; background: transparent; padding: 0; text-decoration: underline; text-underline-offset: 3px; color: var(--text); font-size: 12px }
+.reset-title:disabled { visibility: hidden }
+@media (max-width: 940px) {
+  .tracks-view .sidebar-header { grid-template-columns: minmax(0,1fr) auto; gap: 12px }
+  .tracks-view .tracks-filters { grid-column: 1 / -1; justify-self: start }
+  .tracks-view .library-tools { max-width: 44vw }
+}
+@media (max-width: 720px) {
+  .tracks-view .sidebar-header { grid-template-columns: minmax(0,1fr) }
+  .tracks-view .library-heading { flex-wrap: wrap }
+  .tracks-view .track-imports, .tracks-view .tracks-filters, .tracks-view .library-tools { width: 100%; max-width: none }
+  .track-imports button, .tracks-filters button { flex: 1; padding-inline: 5px; font-size: 12px }
+  .tracks-view .drum-item { padding-inline: 4px }
+  .tracks-view .drum-item-play { grid-template-columns: minmax(0,1fr) auto; gap: 6px }
+  .track-format { display: none }
+  .tracks-view .drum-item .icon-btn { width: 32px }
+  .tracks-content:has(.video-preview) { grid-template-columns: minmax(0,1fr) }
+  .video-preview { grid-row: 2 }
+}
+@media (max-width: 1000px) {
+  .top-header .library-toggle { width: 40px; padding: 0; gap: 0 }
+  .library-toggle span { display: none }
+}
+@media (max-width: 520px) {
+  .brand-section svg { display: none }
+  .top-header .library-toggle { width: 32px }
+}
+@media (max-width: 370px) {
+  .top-header .header-actions:last-child { gap: 0 }
+  .top-header .header-actions:last-child > button { width: 28px }
+}
+#tracks-panel :is(iframe, .download-cover) {
   display: grid; place-items: center; position: relative; width: 100%; aspect-ratio: 16/9;
   border: none; border-radius: 14px; background: #111; overflow: hidden; padding: 0;
 }
@@ -1029,5 +1093,5 @@ option { background: var(--raised) }
 .download-details :is(div,a) { font-size: 13px; color: var(--muted) }
 .download-details a { width: fit-content; text-underline-offset: 3px }
 .download-actions { display: grid; grid-template-columns: 1fr 2fr; gap: 10px }
-#downloads-modal progress { width: 100%; accent-color: var(--text) }
-#downloads-modal [role=alert] { color: #a42b24; font-size: 13px }
+#tracks-panel progress { width: 100%; accent-color: var(--text) }
+#tracks-panel [role=alert] { color: #a42b24; font-size: 13px }

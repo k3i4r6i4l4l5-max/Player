@@ -7,20 +7,20 @@ export function TrackMenu() {
       aria-label="Действия с треком"
       hidden
     >
-      <button role="menuitem" data-action="delete">
-        Удалить
-      </button>
       <button role="menuitem" data-action="edit">
         Изменить
       </button>
       <button role="menuitem" data-action="move">
-        Переместить в другой альбом
+        Переместить
       </button>
       <button role="menuitem" data-action="copy">
         Копировать
       </button>
       <button role="menuitem" data-action="paste" disabled>
         Вставить
+      </button>
+      <button role="menuitem" data-action="delete">
+        Удалить
       </button>
     </div>
   );

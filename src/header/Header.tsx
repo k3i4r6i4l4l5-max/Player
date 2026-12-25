@@ -8,11 +8,6 @@ export function Header() {
         <Volume />
 
         <AudioOptions />
-        <button type="button" className="icon-btn" id="downloads-open" aria-label="Загрузки" title="Загрузки" aria-haspopup="dialog">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
-          </svg>
-        </button>
       </div>
 
       <div className="brand-section">
@@ -85,10 +80,20 @@ export function Header() {
           </svg>
           <span>Теги</span>
         </button>
+        <button type="button" className="library-toggle" id="tracks-open"
+          aria-label="Треки" title="Треки" aria-controls="app-sidebar" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 5h12M3 10h8M3 15h5M16 17V8l5-1" />
+            <ellipse cx="13" cy="17" rx="3" ry="2.5" />
+          </svg>
+          <span>Треки</span>
+        </button>
         <button
           type="button"
           className="library-toggle"
           id="btn-header-sidebar-toggle"
+          aria-label="Альбомы"
           aria-controls="app-sidebar"
           aria-expanded="false"
         >
@@ -104,7 +109,7 @@ export function Header() {
             <rect x="3.5" y="5" width="17" height="14" rx="2" />
             <path d="M14 5v14m3-10h.5m-.5 3h.5" />
           </svg>
-          <span id="library-toggle-label">Медиатека</span>
+          <span>Альбомы</span>
         </button>
       </div>
     </header>

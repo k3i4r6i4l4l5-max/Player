@@ -1,3 +1,4 @@
+import { TracksPanel } from "./TracksPanel";
 import { LibraryHeader } from "./LibraryHeader";
 import { AlbumSettings } from "./AlbumSettings";
 import { AlbumGallery } from "./AlbumGallery";
@@ -9,10 +10,11 @@ export function Library() {
       role="region"
       className="app-sidebar"
       id="app-sidebar"
-      aria-label="Медиатека"
+      aria-label="Список треков"
       inert
     >
       <LibraryHeader />
+      <TracksPanel />
       <div className="sidebar-content-scroll">
         <AlbumSettings />
         <AlbumGallery />

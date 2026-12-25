@@ -10,7 +10,7 @@ export function LibraryHeader() {
           <button
             id="albums-back"
             className="icon-btn"
-            aria-label="Назад в медиатеку"
+            aria-label="К плееру"
             hidden
           >
             <svg
@@ -24,7 +24,21 @@ export function LibraryHeader() {
               <path d="m15 6-6 6 6 6" />
             </svg>
           </button>
-          <h2 id="library-title">Медиатека</h2>
+          <h2 id="library-title">Список треков</h2>
+        </div>
+        <div className="track-imports">
+          <button type="button" className="btn-secondary" id="local-import">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+              <path d="M5 12h14M12 5v14" />
+            </svg>
+            С компьютера
+          </button>
+          <button type="button" className="btn-primary" id="download-open" aria-controls="tracks-panel" aria-expanded="false">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+            </svg>
+            <span>Скачать треки</span>
+          </button>
         </div>
         <button
           id="library-action"
@@ -63,14 +77,10 @@ export function LibraryHeader() {
         >
           Треки
         </button>
-        <button
-          type="button"
-          className="sidebar-tab-btn"
-          data-tab="albums"
-          aria-pressed="false"
-        >
-          Альбомы
-        </button>
+      </nav>
+      <nav className="tracks-filters" aria-label="Состав списка">
+        <button type="button" id="tracks-all" aria-pressed="true">Все треки <span /></button>
+        <button type="button" id="tracks-loose" aria-pressed="false">Без альбома <span /></button>
       </nav>
       <LibrarySearch />
       <LibraryTools />

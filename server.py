@@ -11,7 +11,7 @@ import shutil
 import threading
 import uuid
 import webbrowser
-from downloads import Downloads
+from downloads import Downloads, available_path
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -40,6 +40,65 @@ class Library:
         state = json.loads(self.path.read_text(encoding='utf-8')) if self.path.exists() else {}
         self.albums = state.get('albums', [])
         self.tags = state.get('tags', [])
+        self.loose = {'id': 'loose', 'tracks': state.get('unassigned', []), 'artist': '', 'genre': ''}
+
+    def collections(self):
+        return [self.loose, *self.albums]
+
+    def collection(self, album_id):
+        return self.loose if album_id == 'loose' else self.album(album_id)
+
+    def track_dir(self, collection):
+        if collection is self.loose:
+            folder = self.root / 'downloads'
+            if folder.resolve().parent != self.root.resolve():
+                raise ValueError('Invalid download folder')
+            return folder
+        return self.folder(collection) / 'tracks'
+
+    def has_download(self, key, fmt):
+        with LOCK:
+            return any(t.get('videoId') == key and t['format'] == fmt.upper()
+                       for group in self.collections() for t in group['tracks'])
+
+    def add_download(self, path, metadata):
+        track_id = 'track_' + uuid.uuid4().hex
+        track = dict(metadata, id=track_id, type='file', genre='', format=path.suffix[1:].upper(),
+                     filename=path.name, originalName=path.name, url='/media/' + track_id)
+        self.loose['tracks'].insert(0, track)
+        return track
+
+    def register_download(self, output, metadata):
+        with LOCK:
+            folder = self.track_dir(self.loose)
+            target = available_path(folder, metadata['title'], output.suffix[1:])
+            output.rename(target)
+            track = self.add_download(target, metadata)
+            try:
+                self.save_index()
+            except Exception:
+                self.loose['tracks'].remove(track)
+                target.rename(output)
+                raise
+            return track
+
+    def index_downloads(self):
+        # Earlier releases stored downloads as <videoId>.<format> without metadata.
+        folder = self.track_dir(self.loose)
+        known = {t.get('filename') for t in self.loose['tracks']}
+        previous = len(self.loose['tracks'])
+        for path in folder.glob('*'):
+            if path.name in known or path.is_symlink() or not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
+                continue
+            metadata = dict(title=path.stem, artist='', duration=0)
+            if re.fullmatch(r'[A-Za-z0-9_-]{11}', path.stem):
+                metadata['videoId'] = path.stem
+            self.add_download(path, metadata)
+        if previous != len(self.loose['tracks']):
+            self.save_index()
+
+    def state(self):
+        return {'albums': self.albums, 'tags': self.tags, 'unassigned': self.loose['tracks']}
 
     def album(self, album_id):
         return next((a for a in self.albums if a['id'] == album_id), None)
@@ -65,13 +124,15 @@ class Library:
         self.save_index()
 
     def save_album_metadata(self, album):
+        if album is self.loose:
+            return
         folder = self.folder(album)
         (folder / 'tracks').mkdir(parents=True, exist_ok=True)
         self.atomic_json(folder / 'album.json', album)
 
     def save_index(self):
         self.root.mkdir(parents=True, exist_ok=True)
-        self.atomic_json(self.path, {'version': 1, 'albums': self.albums, 'tags': self.tags})
+        self.atomic_json(self.path, {'version': 1, **self.state()})
 
     @staticmethod
     def atomic_json(path, data):
@@ -83,6 +144,7 @@ class Library:
         if not self.path.exists():
             self.albums = [self.prepare(a) for a in albums]
             self.save()
+        self.index_downloads()
         changed = False
         for album in list(self.albums):
             tracks = [t for t in album['tracks'] if not (
@@ -212,7 +274,7 @@ class Library:
     def rename_tag(self, old, name):
         name = self.tag_name(name)
         known = set(self.tags)
-        for album in self.albums:
+        for album in self.collections():
             known.update(album.get('tags', []))
         if not isinstance(old, str) or old not in known:
             raise ValueError('Тег не найден')
@@ -227,7 +289,7 @@ class Library:
             self.tags.append(name)
         changes, written = [], []
         try:
-            for album in self.albums:
+            for album in self.collections():
                 affected = False
                 for item in [album, *album['tracks']]:
                     if old in item.get('tags', []):
@@ -250,7 +312,7 @@ class Library:
     def set_track_tags(self, track_id, tags):
         if not isinstance(tags, list) or any(not isinstance(tag, str) or tag not in self.tags for tag in tags):
             raise ValueError('Выберите теги из списка')
-        for album in self.albums:
+        for album in self.collections():
             for track in album['tracks']:
                 if track['id'] == track_id:
                     previous = track.get('tags')
@@ -272,7 +334,7 @@ class Library:
         raise ValueError('Трек не найден')
 
     def upload(self, album_id, name, stream, length):
-        album = self.album(album_id)
+        album = self.collection(album_id)
         if not album:
             raise ValueError('Альбом не найден')
         name = Path(name.replace('\\', '/')).name
@@ -283,7 +345,8 @@ class Library:
             raise ValueError('Размер файла должен быть от 1 байта до 512 МБ')
         track_id = 'track_' + uuid.uuid4().hex
         filename = track_id + ext
-        dest = self.folder(album) / 'tracks' / filename
+        self.track_dir(album).mkdir(parents=True, exist_ok=True)
+        dest = self.track_dir(album) / filename
         title = Path(name).stem
         artist = album['artist']
         if ' - ' in title:
@@ -310,11 +373,11 @@ class Library:
 
     def change_track(self, action, data):
         track_id = data['trackId']
-        pair = next(((a, t) for a in self.albums for t in a['tracks'] if t['id'] == track_id), None)
+        pair = next(((a, t) for a in self.collections() for t in a['tracks'] if t['id'] == track_id), None)
         if not pair:
             raise ValueError('Трек не найден')
         album, track = pair
-        snapshot = copy.deepcopy(self.albums)
+        snapshot = copy.deepcopy((self.albums, self.loose))
         source = self.media(track_id)
         archived = copied = None
         modified = None
@@ -334,7 +397,7 @@ class Library:
                     archived = source.rename(archive / source.name)
                 album['tracks'].remove(track)
             elif action == 'copy':
-                target = self.album(data['targetAlbumId'])
+                target = self.collection(data['targetAlbumId'])
                 if not target:
                     raise ValueError('Альбом не найден')
                 clone = copy.deepcopy(track)
@@ -342,7 +405,8 @@ class Library:
                 if source:
                     clone['filename'] = clone['id'] + source.suffix
                     clone['url'] = '/media/' + clone['id']
-                    dest = self.folder(target) / 'tracks' / clone['filename']
+                    self.track_dir(target).mkdir(parents=True, exist_ok=True)
+                    dest = self.track_dir(target) / clone['filename']
                     with source.open('rb') as src, dest.open('xb') as out:
                         copied = dest
                         shutil.copyfileobj(src, out)
@@ -353,34 +417,35 @@ class Library:
             self.save_album_metadata(modified)
             self.save_index()
         except Exception:
-            self.albums = snapshot
+            self.albums, self.loose = snapshot
             if archived:
                 archived.rename(source)
             if copied:
                 copied.unlink(missing_ok=True)
             if modified:
-                self.save_album_metadata(self.album(modified['id']))
+                self.save_album_metadata(self.collection(modified['id']))
             raise
 
     def move(self, track_ids, target_id):
-        target = self.album(target_id)
+        target = self.collection(target_id)
         if not target or not isinstance(track_ids, list) or not track_ids:
             raise ValueError('Выберите треки и целевой альбом')
         wanted = set(track_ids)
-        found = [(album, track) for album in self.albums for track in album['tracks'] if track['id'] in wanted]
+        found = [(album, track) for album in self.collections() for track in album['tracks'] if track['id'] in wanted]
         if len(found) != len(wanted):
             raise ValueError('Один из треков не найден. Обновите медиатеку')
-        snapshot = copy.deepcopy(self.albums)
+        snapshot = copy.deepcopy((self.albums, self.loose))
         moved = []
         try:
             for album, track in found:
                 if album is target:
                     continue
                 if track.get('filename'):
-                    source = self.folder(album) / 'tracks' / track['filename']
-                    dest = self.folder(target) / 'tracks' / track['filename']
-                    if dest.exists():
-                        raise ValueError('Файл уже существует в целевом альбоме')
+                    source = self.media(track['id'])
+                    folder = self.track_dir(target)
+                    folder.mkdir(parents=True, exist_ok=True)
+                    dest = available_path(folder, source.stem, source.suffix[1:])
+                    track['filename'] = dest.name
                     source.rename(dest)
                     moved.append((source, dest))
                 album['tracks'].remove(track)
@@ -389,16 +454,16 @@ class Library:
         except Exception:
             for source, dest in reversed(moved):
                 dest.rename(source)
-            self.albums = snapshot
+            self.albums, self.loose = snapshot
             self.save()
             raise
 
     def media(self, track_id):
-        for album in self.albums:
+        for album in self.collections():
             for track in album['tracks']:
                 if track['id'] == track_id and track.get('filename'):
-                    path = (self.folder(album) / 'tracks' / track['filename']).resolve()
-                    if path.parent != (self.folder(album) / 'tracks').resolve():
+                    path = (self.track_dir(album) / track['filename']).resolve()
+                    if path.parent != self.track_dir(album).resolve():
                         raise ValueError('Invalid track path')
                     return path
         return None
@@ -450,7 +515,7 @@ class Handler(SimpleHTTPRequestHandler):
         if path == '/api/library':
             with LOCK:
                 library = self.server.library
-                return self.json_response(200, {'albums': library.albums, 'tags': library.tags})
+                return self.json_response(200, library.state())
         if path.startswith('/covers/'):
             with LOCK:
                 library = self.server.library
@@ -565,7 +630,7 @@ class Handler(SimpleHTTPRequestHandler):
                         library.delete_album(data['albumId'])
                     else:
                         return self.json_response(404, {'error': 'Unknown endpoint'})
-                self.json_response(200, {'albums': library.albums, 'tags': library.tags, **extra})
+                self.json_response(200, {**library.state(), **extra})
         except (ValueError, KeyError, TypeError) as error:
             self.json_response(400, {'error': str(error)})
         except OSError:
@@ -589,7 +654,8 @@ def make_server(port=8765, library_root=None, *, fallback=False):
     else:
         raise OSError('No available player port')
     server.library = Library(library_root or ROOT / 'library')
-    server.downloads = Downloads(server.library.root / 'downloads')
+    server.downloads = Downloads(server.library.track_dir(server.library.loose),
+                                 server.library.register_download, server.library.has_download)
     return server
 
 

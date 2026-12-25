@@ -32,22 +32,23 @@ class LibraryStore {
     return data;
   }
 
-  apply(albums) {
+  apply(albums, unassigned = []) {
     const engine = this.engine;
     const currentId = engine.getCurrentTrack()?.id;
-    const tracks = new Map(albums.flatMap(a => a.tracks).map(t => [t.id, t]));
-    if (currentId && !tracks.has(currentId)) engine.pause();
+    engine.loose.tracks = unassigned;
     engine.albums = albums;
+    const tracks = new Map(engine.getAllTracks().map(t => [t.id, t]));
+    if (currentId && !tracks.has(currentId)) engine.pause();
     // Moving a playing track preserves its place in the queue.
     engine.playlist = engine.playlist.map(t => tracks.get(t.id)).filter(Boolean);
-    if (!engine.getAlbum(engine.currentAlbumId)) engine.currentAlbumId = albums[0]?.id;
+    if (!engine.getAlbum(engine.currentAlbumId)) engine.currentAlbumId = albums[0]?.id || (unassigned.length ? 'loose' : null);
     if (!engine.playlist.length) engine.playlist = [...(engine.getAlbum(engine.currentAlbumId)?.tracks || [])];
     engine.currentIndex = Math.max(0, engine.playlist.findIndex(t => t.id === currentId));
   }
 
   applyResult(data) {
     this.tags = data.tags || [];
-    this.apply(data.albums);
+    this.apply(data.albums, data.unassigned);
   }
 
   async init() {
@@ -65,7 +66,7 @@ class LibraryStore {
       const {state} = await this.updateBrowserState(state => {
         state.albums = this.removeBuiltInTracks(state.albums);
       });
-      this.applyResult({albums: await this.hydrateBrowserAlbums(state.albums), tags: state.tags});
+      this.applyResult(await this.browserResult(state));
       return;
     }
     const data = await this.request('/api/bootstrap', {albums: this.engine.albums});
@@ -91,6 +92,7 @@ class LibraryStore {
         try {
           state = JSON.parse(JSON.stringify(read.result || {albums: this.engine.albums, trash: [], tags: []}));
           state.tags ||= [];
+          state.unassigned ||= [];
           state.trash ||= [];
           extra = change(state, transaction.objectStore('files'));
           store.put(state, 'library');
@@ -130,12 +132,18 @@ class LibraryStore {
     return result;
   }
 
+  async browserResult(state) {
+    const [loose, ...albums] = await this.hydrateBrowserAlbums([{tracks: state.unassigned}, ...state.albums]);
+    return {albums, unassigned: loose.tracks, tags: state.tags};
+  }
+
   async browserRequest(path, body) {
     const {state, extra} = await this.updateBrowserState((state, files) => this.changeBrowserLibrary(state, files, path, body));
-    return {albums: await this.hydrateBrowserAlbums(state.albums), tags: state.tags, ...extra};
+    return {...await this.browserResult(state), ...extra};
   }
 
   changeBrowserLibrary(state, files, path, body) {
+    const collections = [{id: 'loose', tracks: state.unassigned, artist: '', genre: ''}, ...state.albums];
     let albumId, tag;
     if (path === '/api/albums') {
       albumId = 'album_' + crypto.randomUUID();
@@ -160,7 +168,7 @@ class LibraryStore {
         if (name !== old) {
           state.tags = state.tags.map(rename);
           if (!state.tags.includes(name)) state.tags.push(name);
-          for (const album of state.albums) {
+          for (const album of collections) {
             for (const item of [album, ...album.tracks]) {
               if (item.tags) item.tags = item.tags.map(rename);
             }
@@ -172,13 +180,13 @@ class LibraryStore {
         if (!state.tags.includes(tag)) state.tags.push(tag);
       }
     } else if (path === '/api/tracks/tags') {
-      const track = state.albums.flatMap(album => album.tracks).find(track => track.id === body.trackId);
+      const track = collections.flatMap(album => album.tracks).find(track => track.id === body.trackId);
       if (!track) throw new Error('Трек не найден');
       if (!Array.isArray(body.tags) || body.tags.some(tag => !state.tags.includes(tag))) throw new Error('Выберите теги из списка');
       track.tags = [...new Set(body.tags)];
     } else if (path.startsWith('/api/upload/')) {
       const targetId = decodeURIComponent(path.split('?')[0].slice('/api/upload/'.length));
-      const album = state.albums.find(a => a.id === targetId);
+      const album = collections.find(a => a.id === targetId);
       if (!album) throw new Error('Альбом не найден');
       if (!/\.(mp3|wav|ogg|flac|m4a|aac|opus|webm)$/i.test(body.name) || !body.size || body.size > 512 * 1024 * 1024) throw new Error('Выберите аудиофайл размером до 512 МБ');
       const id = 'track_' + crypto.randomUUID();
@@ -187,7 +195,7 @@ class LibraryStore {
       album.tracks.push({ id, title: parts.length > 1 ? parts.slice(1).join(' - ') : name, artist: parts.length > 1 ? parts[0] : album.artist, type: 'file', storage: 'browser', originalName: body.name, format: body.name.split('.').pop().toUpperCase(), genre: album.genre, duration: 0 });
       files.put(body, id);
     } else if (['/api/tracks/edit', '/api/tracks/delete', '/api/tracks/copy'].includes(path)) {
-      const album = state.albums.find(a => a.tracks.some(t => t.id === body.trackId));
+      const album = collections.find(a => a.tracks.some(t => t.id === body.trackId));
       if (!album) throw new Error('Трек не найден');
       const track = album.tracks.find(t => t.id === body.trackId);
       if (path === '/api/tracks/edit') {
@@ -199,7 +207,7 @@ class LibraryStore {
         state.trash.push({albumId: album.id, track});
         album.tracks.splice(album.tracks.indexOf(track), 1);
       } else {
-        const target = state.albums.find(a => a.id === body.targetAlbumId);
+        const target = collections.find(a => a.id === body.targetAlbumId);
         if (!target) throw new Error('Альбом не найден');
         const id = 'track_' + crypto.randomUUID();
         if (track.storage === 'browser') {
@@ -212,12 +220,13 @@ class LibraryStore {
         target.tracks.push({...track, id});
       }
     } else if (path === '/api/move') {
-      const target = state.albums.find(a => a.id === body.targetAlbumId);
+      const target = collections.find(a => a.id === body.targetAlbumId);
       const wanted = new Set(body.trackIds);
-      const tracks = state.albums.flatMap(a => a.tracks).filter(t => wanted.has(t.id));
+      const tracks = collections.flatMap(a => a.tracks).filter(t => wanted.has(t.id));
       if (!target || !wanted.size || tracks.length !== wanted.size) throw new Error('Выберите треки и целевой альбом');
-      state.albums.forEach(a => a.tracks = a.tracks.filter(t => !wanted.has(t.id)));
+      collections.forEach(a => a.tracks = a.tracks.filter(t => !wanted.has(t.id)));
       target.tracks.push(...tracks);
+      state.unassigned = collections[0].tracks;
     } else if (path === '/api/albums/delete') {
       const album = state.albums.find(a => a.id === body.albumId);
       if (!album) throw new Error('Альбом не найден');

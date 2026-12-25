@@ -1,4 +1,4 @@
-"""Single-video YouTube imports, independent of the album database."""
+"""Single-video YouTube imports and audio metadata."""
 import re
 import shutil
 import sys
@@ -10,6 +10,31 @@ from urllib.parse import parse_qs, urlsplit
 
 FORMATS = ('mp3', 'm4a')
 LIMIT = 512 * 1024 * 1024
+
+
+def available_path(folder, title, fmt):
+    # Keep the full display title in tags; only the filename needs Windows rules.
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', title).strip().rstrip('. ')
+    stem = stem.encode('utf-16-le')[:200].decode('utf-16-le', 'ignore').rstrip('. ') or 'Audio'
+    if re.fullmatch(r'CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]', stem.split('.')[0].strip(), re.I):
+        stem = '_' + stem
+    target = folder / f'{stem}.{fmt}'
+    index = 2
+    while target.exists():
+        target = folder / f'{stem} ({index}).{fmt}'
+        index += 1
+    return target
+
+
+def tag_audio(path, title, artist):
+    from mutagen import File
+    audio = File(path, easy=True)
+    if audio.tags is None:
+        audio.add_tags()
+    audio['title'] = [title]
+    if artist:
+        audio['artist'] = [artist]
+    audio.save()
 
 
 def video_id(url):
@@ -55,8 +80,10 @@ def preview(key):
 
 
 class Downloads:
-    def __init__(self, root):
+    def __init__(self, root, register=None, exists=None):
         self.root = root
+        self.register = register
+        self.exists = exists
         self.lock = threading.Lock()
         self.jobs = {}
         self.previews = threading.BoundedSemaphore(2)
@@ -86,6 +113,9 @@ class Downloads:
                 self.previews.release()
 
         fmt = data.get('format', 'm4a')
+        title = data.get('title', '')
+        if not isinstance(title, str) or len(title) > 200 or any(ord(c) < 32 for c in title):
+            raise ValueError('Укажите название до 200 символов без управляющих знаков.')
         if fmt not in FORMATS:
             raise ValueError('Expected mp3 or m4a')
         folder = options().get('ffmpeg_location')
@@ -94,11 +124,14 @@ class Downloads:
         with self.lock:
             if any(j['state'] in ('loading', 'converting') for j in self.jobs.values()):
                 return 409, {'error': 'Дождитесь окончания загрузки.'}
-            if (self.root / f'{key}.{fmt}').exists():
+            if self.exists and self.exists(key, fmt):
+                return 409, {'error': 'Трек уже есть в медиатеке.'}
+            if not self.exists and any(j['videoId'] == key and j['format'] == fmt and
+                    j['state'] == 'done' and (self.root / j['file']).exists() for j in self.jobs.values()):
                 return 409, {'error': 'Файл уже загружен.'}
             if len(self.jobs) >= 100:
                 self.jobs.pop(next(iter(self.jobs)))
-            job = dict(id=uuid.uuid4().hex, videoId=key, format=fmt, state='loading')
+            job = dict(id=uuid.uuid4().hex, videoId=key, format=fmt, state='loading', title=title.strip())
             self.jobs[job['id']] = job
             threading.Thread(target=self.run, args=(job,), daemon=True).start()
             return 202, job.copy()
@@ -119,7 +152,6 @@ class Downloads:
             from yt_dlp import YoutubeDL
             key, fmt = job['videoId'], job['format']
             self.root.mkdir(parents=True, exist_ok=True)
-            target = self.root / f'{key}.{fmt}'
             with tempfile.TemporaryDirectory(dir=self.root) as tmp:
                 opts = dict(options(), format='bestaudio/best', max_filesize=LIMIT,
                             match_filter=lambda info, **kw: 'Live' if info.get('is_live') else None,
@@ -130,7 +162,18 @@ class Downloads:
                 output = Path(tmp) / f'audio.{fmt}'
                 if not 0 < output.stat().st_size <= LIMIT:
                     raise ValueError('Invalid file size')
-                output.rename(target)
-            update(state='done', file=target.name, title=result.get('title'))
+                original = result.get('title') or key
+                title = job['title'] or original
+                artist = result.get('channel') or result.get('uploader') or ''
+                tag_audio(output, title, artist)
+                if self.register:
+                    track = self.register(output, dict(title=title, originalTitle=original, videoId=key,
+                                          artist=artist, duration=result.get('duration') or 0))
+                    filename = track['filename']
+                else:
+                    target = available_path(self.root, title, fmt)
+                    output.rename(target)
+                    filename = target.name
+            update(state='done', file=filename, title=title)
         except Exception:
             update(state='error', error='Не удалось загрузить или преобразовать аудио.')

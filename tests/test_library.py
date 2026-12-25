@@ -78,6 +78,34 @@ class LibraryIntegrationTests(unittest.TestCase):
         self.assertEqual(album['description'], 'Session')
         self.assertEqual(album['tracks'], [])
 
+    def test_unassigned_tracks(self):
+        library = self.server.library
+        folder = library.root / 'downloads'
+        folder.mkdir()
+        (folder / '0123456789A.m4a').write_bytes(b'old')
+        old = self.post('/api/bootstrap', {'albums': []})['unassigned'][0]
+        self.assertTrue(library.has_download('0123456789A', 'm4a'))
+        track = self.post('/api/upload/loose?name=My%20Song.mp3', b'new')['unassigned'][-1]
+        self.assertEqual(track['title'], 'My Song')
+        self.assertEqual(self.request(track['url'], method='GET')[1], b'new')
+        album = self.post('/api/albums', {'title': 'A'})['albumId']
+        ids = [old['id'], track['id']]
+        self.assertFalse(self.post('/api/move', {'trackIds': ids, 'targetAlbumId': album})['unassigned'])
+        self.assertTrue(library.has_download('0123456789A', 'm4a'))
+        self.post('/api/move', {'trackIds': ids, 'targetAlbumId': 'loose'})
+        self.post('/api/tracks/edit', {'trackId': old['id'], 'title': 'Edited'})
+        self.post('/api/tags', {'name': 'Test'})
+        self.post('/api/tracks/tags', {'trackId': old['id'], 'tags': ['Test']})
+        self.post('/api/tags/rename', {'old': 'Test', 'name': 'New'})
+        restored = module.Library(library.root)
+        restored.bootstrap([])
+        self.assertEqual(len(restored.loose['tracks']), 2)
+        self.assertEqual(restored.loose['tracks'][0]['tags'], ['New'])
+        self.assertEqual(restored.loose['tracks'][0]['title'], 'Edited')
+        self.assertEqual(restored.media(old['id']).read_bytes(), b'old')
+        self.post('/api/tracks/delete', {'trackId': old['id']})
+        self.assertFalse(library.has_download('0123456789A', 'm4a'))
+
     def test_track_actions_preserve_independent_copy(self):
         self.post('/api/bootstrap', {'albums': []})
         first, second = [self.post('/api/albums', {'title': name})['albumId'] for name in ('A', 'B')]

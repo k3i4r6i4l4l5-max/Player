@@ -30,6 +30,7 @@ class AudioEngine {
 
     // Медиатека заполняется только пользовательскими треками.
     this.albums = [];
+    this.loose = {id: 'loose', title: 'Без альбома', tracks: []};
     this.currentAlbumId = null;
     this.playlist = [];
 
@@ -137,12 +138,13 @@ class AudioEngine {
   }
 
   getAlbum(id) {
+    if (id === this.loose.id) return this.loose;
     return this.albums.find(a => a.id === id) || null;
   }
 
   getAllTracks() {
     const list = [];
-    this.albums.forEach(album => {
+    [this.loose, ...this.albums].forEach(album => {
       album.tracks.forEach(track => {
         list.push({ ...track, albumTitle: album.title, albumId: album.id });
       });
