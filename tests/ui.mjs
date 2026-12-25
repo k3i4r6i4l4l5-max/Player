@@ -54,6 +54,28 @@ try {
  page.on('console',m=>{if(m.type()==='error')console.error(m.text())})
  await page.goto('http://127.0.0.1:'+String(port).trim());
  await page.waitForSelector('#btn-play:enabled');
+ const downloads = page.locator('#downloads-modal');
+ await page.route('**/api/downloads/*', route => {
+   const action = route.request().url().split('/').pop();
+   const json = action === 'preview' ? {title:'Test video',channel:'Test',duration:91,
+     url:'https://youtu.be/0123456789A',embedUrl:'about:blank',thumbnail:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>'}
+     : action === 'start' ? {id:'test',state:'loading'} : {state:'done',file:'test.mp3'};
+   return route.fulfill({json});
+ });
+ await page.click('#downloads-open');
+ await page.fill('#download-url','https://youtu.be/0123456789A');
+ await downloads.locator('.download-cover').click();
+ await downloads.locator('iframe').waitFor();
+ await downloads.locator('select').selectOption('mp3');
+ await downloads.locator('.btn-primary').click();
+ await downloads.locator('progress').waitFor();
+ await downloads.locator('.modal-close-btn').click();
+ await downloads.locator('iframe').waitFor({state:'detached'});
+ await page.click('#downloads-open');
+ await downloads.getByText(/test\.mp3/).waitFor();
+ await page.keyboard.press('Escape');
+ await downloads.waitFor({state:'hidden'});
+ await page.unroute('**/api/downloads/*');
  await checkTags();
  await page.click('#btn-play');
  await page.waitForSelector('.player-card.playing');

@@ -11,6 +11,7 @@ import shutil
 import threading
 import uuid
 import webbrowser
+from downloads import Downloads
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -526,6 +527,12 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             length = int(self.headers.get('Content-Length', '0'))
             route = urlsplit(self.path)
+            if route.path.startswith('/api/downloads/'):
+                if not 0 < length <= 8192:
+                    raise ValueError('Invalid request size')
+                data = json.loads(self.rfile.read(length))
+                return self.json_response(*self.server.downloads.request(
+                    route.path[len('/api/downloads/'):], data))
             with LOCK:
                 library = self.server.library
                 if route.path.startswith('/api/upload/'):
@@ -582,6 +589,7 @@ def make_server(port=8765, library_root=None, *, fallback=False):
     else:
         raise OSError('No available player port')
     server.library = Library(library_root or ROOT / 'library')
+    server.downloads = Downloads(server.library.root / 'downloads')
     return server
 
 

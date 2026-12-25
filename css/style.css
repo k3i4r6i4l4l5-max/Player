@@ -1016,3 +1016,18 @@ option { background: var(--raised) }
   .top-header .header-actions { gap: 2px }
   .top-header :is(.icon-btn,.library-toggle,#tags-open) { width: 32px; height: 34px; min-height: 34px }
 }
+
+#downloads-modal .modal-card { width: min(100%, 490px); grid-template-columns: minmax(0,1fr); font-size: 14px; overflow-wrap: anywhere }
+#downloads-modal :is(iframe, .download-cover) {
+  display: grid; place-items: center; position: relative; width: 100%; aspect-ratio: 16/9;
+  border: none; border-radius: 14px; background: #111; overflow: hidden; padding: 0;
+}
+.download-cover img { position: absolute; width: 100%; height: 100%; object-fit: cover }
+.download-cover span { position: relative; color: white; background: #111b; padding: 12px 19px 12px 22px; border-radius: 14px; font-size: 20px }
+.download-cover:hover span { background: #111e }
+.download-details { display: grid; gap: 5px; line-height: 1.4 }
+.download-details :is(div,a) { font-size: 13px; color: var(--muted) }
+.download-details a { width: fit-content; text-underline-offset: 3px }
+.download-actions { display: grid; grid-template-columns: 1fr 2fr; gap: 10px }
+#downloads-modal progress { width: 100%; accent-color: var(--text) }
+#downloads-modal [role=alert] { color: #a42b24; font-size: 13px }

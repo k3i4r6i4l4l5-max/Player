@@ -118,3 +118,26 @@ npm run test:ui
 ### Оформление
 
 Кнопки используют [Liquid Glass](https://github.com/bilalgursen/liquid-glass) (MIT, ревизия ce60ac1). В vendor/liquid-glass/engine.js находится автономный движок из src/components/liquid-glass/engine.ts без типов TypeScript, с обёрткой для обычного браузерного скрипта. Адаптер src/effects/glass.js связывает его с HTML-кнопками. Панели и резервное оформление без WebGL2 используют CSS. Эффекты работают без подключения к интернету.
+
+## Получение аудио с YouTube
+
+Запуск через start.bat или `.venv\Scripts\python.exe server.py`. Для установки на другой ПК нужен Python 3.11+, Node.js 24 и следующие команды в папке проекта.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Поместите ffmpeg.exe и ffprobe.exe в .venv\Scripts или добавьте их в PATH.
+
+Все запросы используют POST с JSON и заголовком `X-Player-Request: 1` с адреса плеера.
+
+| Путь | Тело | Результат |
+| --- | --- | --- |
+| /api/downloads/preview | `{"url":"…"}` | id, url, title, thumbnail, channel, duration в секундах, embedUrl для iframe. Встраивание зависит от разрешений YouTube. |
+| /api/downloads/start | `{"url":"…","format":"m4a"}` | HTTP 202 и id задачи. Поддерживаются m4a по умолчанию и mp3. |
+| /api/downloads/status | `{"id":"…"}` | state, downloaded и total в байтах при наличии. При завершении file и title либо error. |
+
+Состояния — loading, converting, done, error. Сервер хранит до 100 задач в памяти до перезапуска. Одна загрузка за раз, повторная загрузка того же ID в том же формате возвращает 409. Плейлисты и прямые эфиры не поддерживаются. Для материалов, которые разрешено скачивать, результат сохраняется в library/downloads/<ID>.<формат> отдельно от альбомов.
+
+Тесты с локальной конвертацией — `.venv\Scripts\python.exe -m unittest discover -s tests`.

@@ -42,6 +42,7 @@ export async function bindLibrary(audioEngine) {
   const uploadAlbumSelect = byId('upload-album-select');
   const trackModal = byId('track-modal');
   const infoModal = byId('info-modal');
+  const downloadsModal = byId('downloads-modal');
 
   let libraryReady = false;
   let libraryBusy = false;
@@ -80,6 +81,7 @@ export async function bindLibrary(audioEngine) {
   function closeDialog(dialog, saved = false) {
     if (!saved && libraryBusy && (dialog === createAlbumModal || dialog === tagsModal || dialog === trackModal)) return;
     dialog.classList.remove('active');
+    if (dialog === downloadsModal) dialog.dispatchEvent(new Event('close'));
     if (dialog === uploadModal) pendingFiles = [];
     if (dialog === createAlbumModal) {
       coverRequest++;
@@ -106,7 +108,7 @@ export async function bindLibrary(audioEngine) {
     }
   }
 
-  [createAlbumModal, uploadModal, tagsModal, infoModal, trackModal].forEach(dialog => {
+  [createAlbumModal, uploadModal, tagsModal, infoModal, trackModal, downloadsModal].forEach(dialog => {
     dialog.querySelectorAll('[data-close], .modal-close-btn').forEach(button => {
       button.addEventListener('click', () => closeDialog(dialog));
     });
@@ -1424,6 +1426,7 @@ export async function bindLibrary(audioEngine) {
     fullscreenBtn.title = `${label} (F)`;
   });
   byId('btn-info').addEventListener('click', () => openDialog(infoModal, byId('modal-close')));
+  byId('downloads-open').addEventListener('click', () => openDialog(downloadsModal, byId('download-url')));
 
   window.addEventListener('keydown', event => {
     const dialog = document.querySelector('.modal-overlay.active:not([inert])');

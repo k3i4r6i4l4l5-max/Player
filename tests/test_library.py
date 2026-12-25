@@ -42,6 +42,14 @@ class LibraryIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         return json.loads(body)
 
+    def test_download_routes(self):
+        path = '/api/downloads/'
+        self.assertEqual(self.request(path + 'preview', {'url': 'http://localhost/'})[0], 400)
+        self.assertEqual(self.request(path + 'start', {}, headers={'Origin': 'https://example.org'})[0], 403)
+        self.assertEqual(self.request(path + 'status', {'id': 'missing'})[0], 404)
+        self.server.downloads.jobs['abc'] = {'id': 'abc', 'state': 'loading'}
+        self.assertEqual(self.post(path + 'status', {'id': 'abc'})['state'], 'loading')
+
     def test_launcher_avoids_an_occupied_port(self):
         with tempfile.TemporaryDirectory() as other:
             with module.make_server(self.server.server_port, other, fallback=True) as second:
