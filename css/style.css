@@ -375,11 +375,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .btn-secondary { background: none; color: var(--muted); }
 .btn-secondary:hover { color: var(--text); }
 .field-hint { color: var(--muted); font-size: 12px; line-height: 1.45; }
-.move-track-list { overflow-y: auto; max-height: 38dvh; min-height: 40px; border-block: 1px solid var(--line); }
-.move-track-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; cursor: pointer; border-bottom: 1px solid var(--line); }
-.move-track-row span { min-width: 0; display: grid; gap: 3px; overflow-wrap: anywhere; }
-.move-track-row strong, .move-select-all { font-size: 12px; }
-.move-track-row small { color: var(--muted); }
+
 
 
 .app-container { height: 100dvh; position: relative; display: grid; grid-template-rows: auto minmax(0,1fr); max-width: 1380px; margin: auto }
@@ -843,16 +839,16 @@ option { background: var(--raised) }
 .managing .drum-item img { pointer-events: none }
 .managing .drum-item:hover { background: #f8f8f6 }
 .managing .drum-item:has([aria-pressed=true]) { background: #f2f2ef }
-#manage-all, .managing .drum-item-index {
+#manage-all, .move-tracks-form :where(input[type=checkbox],input[type=radio]), .managing .drum-item-index {
   appearance: none; margin: 0; font-size: 0; width: 19px; height: 19px;
   border-radius: 50%; border: 1.5px solid #bdbdb7; display: grid; place-items: center;
   flex: none; cursor: pointer; transition: background-color var(--motion);
 }
-#manage-all:is(:checked,:indeterminate), .managing [aria-pressed=true] .drum-item-index { background: var(--accent); border-color: var(--accent) }
-#manage-all:checked::before, .managing [aria-pressed=true] .drum-item-index::before {
+#manage-all:is(:checked,:indeterminate), .move-tracks-form input:is(:checked,:indeterminate), .managing [aria-pressed=true] .drum-item-index { background: var(--accent); border-color: var(--accent) }
+:is(#manage-all, .move-tracks-form input):checked::before, .managing [aria-pressed=true] .drum-item-index::before {
   content: ""; height: 8px; width: 4px; border: solid white; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg);
 }
-#manage-all:indeterminate::before { content: ""; width: 9px; height: 2px; background: white }
+:is(#manage-all,#move-select-all):indeterminate::before { content: ""; width: 9px; height: 2px; background: white }
 @media(max-height:850px) {
   .panel-heading { margin-bottom: 12px }
   #inline-editor .modal-form { gap: 10px }
@@ -1053,10 +1049,6 @@ option { background: var(--raised) }
 .tracks-view .drum-item-play { display: grid; grid-template-columns: minmax(0,1fr) 80px 60px; gap: 12px }
 .track-format { color: var(--muted); font-size: 12px }
 .tracks-view .track-more { font-size: 18px }
-.tracks-view .app-sidebar.downloading { height: auto; max-height: 100%; width: min(100%, 680px) }
-.tracks-view .app-sidebar.downloading:has(.video-preview) { width: min(100%,1080px) }
-.tracks-view .downloading :is(.sidebar-content-scroll,.track-imports,.tracks-filters,.sidebar-search-box,.library-tools) { display: none }
-.downloading #tracks-panel { display: block; margin-top: 20px; border-top: 1px solid var(--line); padding-top: 24px }
 .tracks-content { display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: 18px; font-size: 14px; overflow-wrap: anywhere; max-width: 590px; margin: 0 auto }
 .tracks-content:has(.video-preview) { grid-template-columns: minmax(0,1.12fr) minmax(0,1fr); column-gap: 32px; max-width: none }
 .video-preview { grid-column: 1; grid-row: 1 / span 7; display: flex; flex-direction: column; gap: 12px }
@@ -1176,4 +1168,167 @@ option { background: var(--raised) }
   .tag-modes button { font-size: 13px }
   .tracks-view .app-sidebar { padding: 16px }
   .tracks-view .library-heading { gap: 14px }
+}
+
+
+/* Move tracks: fixed actions and a compact, scrollable album picker. */
+#move-modal {
+  grid-template: minmax(0,1fr) / minmax(0,1fr);
+  opacity: 0; pointer-events: none;
+}
+#move-modal.active { opacity: 1; pointer-events: auto }
+#move-modal .move-tracks-form {
+  --inset: clamp(16px, 4vw, 26px);
+  width: min(100%, 568px); min-width: 0; max-height: min(100%, 850px);
+  grid-template: auto minmax(0,1fr) auto / minmax(0,1fr);
+  padding: 0; gap: 0; overflow: hidden; border-radius: 30px;
+  background: #fffffff5; border: 1px solid #fff;
+  box-shadow: 0 24px 80px #29251f26, 0 3px 12px #29251f0c;
+  animation: none; transform: translateY(14px) scale(.98);
+}
+#move-modal.active .move-tracks-form { transform: none }
+.move-tracks-form .modal-title { padding: 20px var(--inset) 14px }
+#move-tracks-title { font: 500 clamp(21px,5vw,27px)/1.2 var(--serif); letter-spacing: -.035em }
+.move-tracks-form .modal-close-btn {
+  flex: none; display: grid; place-items: center; width: 36px; height: 36px;
+  background: #f3f3f1; color: #565651; border-radius: 50%; line-height: 1;
+}
+.move-tracks-form .modal-close-btn:hover { background: #e9e9e6 }
+.move-body { min-height: 0; padding: 0 var(--inset) 16px; overflow-y: auto; overscroll-behavior: contain }
+.move-selection, .move-heading {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.move-selection { font-size: 13px; margin-bottom: 6px; padding-inline: 12px }
+.move-selection label { display: flex; gap: 10px; align-items: center; cursor: pointer; min-height: 34px }
+#move-count { color: var(--muted); font-variant-numeric: tabular-nums }
+.move-track-list, #move-target-album { overflow-y: auto; scrollbar-width: thin; scrollbar-color: #0002 transparent }
+.move-track-list { max-height: max(86px,22dvh); border-radius: 18px; background: #f6f6f4 }
+.move-track-row { display: flex; align-items: center; gap: 10px; padding: 12px; transition: background-color 160ms }
+.move-track-row + .move-track-row { border-top: 1px solid var(--line) }
+label.move-track-row { cursor: pointer }
+label.move-track-row:hover { background: #00000005 }
+.move-track-row span, .move-option span:last-of-type {
+  min-width: 0; display: grid; gap: 3px; overflow-wrap: anywhere;
+}
+.move-body strong { font: 560 14px/1.35 var(--font); letter-spacing: -.01em }
+.move-body small { font-size: 13px; color: #696962 }
+.move-heading { margin: 20px 2px 10px; font-size: 16px; font-weight: 580; letter-spacing: -.025em }
+#move-search {
+  width: min(46%,210px); min-width: 0; border-radius: 24px; padding: 9px 13px;
+  font: 400 13px var(--font); background: #f4f4f2; border: 1px solid transparent;
+}
+#move-search:focus { background: white; border-color: #25252035; outline: 3px solid #25252008 }
+#move-target-album {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px;
+  max-height: max(152px,32dvh); padding: 4px; margin: -4px; isolation: isolate;
+}
+.move-option {
+  position: relative; display: flex; align-items: center; gap: 11px;
+  min-height: 68px; padding: 10px 12px 10px 10px; border-radius: 18px;
+  cursor: pointer; transition: background-color 160ms; background: #f6f6f4;
+}
+.move-option:hover { background: #efefec }
+.move-option:has(:checked) { background: transparent }
+.move-option:has(:focus-visible) { outline: 2px solid #ff572c; outline-offset: 1px }
+.move-option strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.move-option .track-thumb { width: 46px; height: 46px; border-radius: 12px; box-shadow: 0 2px 5px #25201512 }
+.move-option .unassigned-cover { display: grid; place-items: center; background: white; color: #5d5d58 }
+.move-option input[type=radio] { margin-left: auto }
+.move-option input[type=radio]:checked { background: #d94317; border-color: #d94317 }
+.move-option:has(.unassigned-cover):nth-child(odd):last-child { grid-column: 1 / -1 }
+.move-option input:focus-visible { outline: none }
+.move-highlight {
+  position: absolute; inset: 0; pointer-events: none; border-radius: inherit; z-index: -1;
+  background: linear-gradient(125deg,#fff1e9dd,#fffaf7ee); backdrop-filter: blur(12px);
+  box-shadow: inset 0 0 0 1.5px #ff572c85, inset 0 2px 3px #fff, 0 2px 5px #ae441213;
+}
+.move-feedback:not(:empty) { font-size: 14px; color: #805138; margin-top: 14px }
+.move-tracks-form .modal-form-actions { gap: 12px; padding: 16px var(--inset) 20px; border-top: 1px solid var(--line) }
+.move-tracks-form .modal-form-actions button { min-height: 44px; padding-inline: 20px; font-size: 14px }
+.move-tracks-form .btn-primary { min-width: 160px }
+@media(max-width:520px) {
+  #move-target-album { grid-template-columns: 1fr; max-height: max(172px,34dvh) }
+  .move-option { min-height: 60px; padding-block: 8px }
+  .move-option .track-thumb { width: 42px; height: 42px }
+  .move-tracks-form .modal-form-actions { gap: 8px }
+  .move-tracks-form .modal-form-actions button { padding-inline: 12px; min-width: 0 }
+  .move-tracks-form .btn-primary { flex: 1 }
+  .move-heading { font-size: 14px }
+  .move-selection { padding-right: 2px }
+}
+@media(prefers-reduced-motion:no-preference) {
+  #move-modal { transition: opacity 170ms, display 170ms allow-discrete }
+  #move-modal .move-tracks-form { transition: transform 170ms ease-in }
+  #move-modal.active .move-tracks-form { transition: transform 320ms cubic-bezier(.18,.86,.24,1) }
+  @starting-style {
+    #move-modal.active { opacity: 0 }
+    #move-modal.active .move-tracks-form { transform: translateY(20px) scale(.97) }
+  }
+  .move-option:has(:checked) .track-thumb { transform: scale(1.04) }
+  .move-option .track-thumb { transition: transform 220ms ease-out }
+}
+
+/* Downloads have their own route in the main stage, independent of the sidebar. */
+.downloads-view .main-stage { display: block }
+.downloads-view .main-stage > :not(#tracks-panel) { display: none }
+.downloads-view #tracks-panel {
+  display: block; width: min(100%,1080px); max-height: 100%; margin-inline: auto; overflow: auto;
+  background: white; border-radius: 32px; border: 1px solid var(--line); box-shadow: var(--float);
+  padding: clamp(18px,2.4vw,32px); font-size: 14px; scrollbar-width: thin; overflow-wrap: anywhere;
+}
+.downloads-heading, .queue-tools, .queue-item, .download-tabs {
+  display: flex; gap: 12px; align-items: center;
+}
+.downloads-heading { padding-bottom: 20px; margin-bottom: 24px; border-bottom: 1px solid var(--line) }
+.downloads-heading h2 { font: 400 clamp(26px,2.4vw,34px)/1.1 var(--serif); letter-spacing: -.032em }
+#downloads-back { width: 32px; height: 32px; box-shadow: var(--float) }
+.download-tabs { background: #f3f3f2; border-radius: 24px; padding: 4px; gap: 2px; margin-left: auto }
+.tracks-content .download-tabs { margin: 0 }
+.download-tabs button {
+  flex: 1 0 auto; border: none; color: var(--muted); font-weight: 600; font-size: 13px;
+  background: transparent; padding: 11px 18px; border-radius: 20px;
+}
+.download-tabs button[aria-pressed=true] { background: #fff; color: var(--text); box-shadow: 0 1px 5px #0001 }
+#downloads-nav.has-downloads::after { content: ''; position: absolute; top: 4px; right: 3px; width: 8px; height: 8px; background: #ff572c; border-radius: 50% }
+#tracks-panel .tracks-content:has(.video-preview) > :not(.video-preview) { grid-column: 2 }
+#tracks-panel .tracks-content:has(.video-preview) { grid-auto-rows: max-content }
+#tracks-panel #new-album-name { height: 44px; border: 1px solid var(--line); border-radius: 22px; background: #f6f6f5; padding: 0 16px }
+#tracks-panel .download-cover:disabled { opacity: 1; cursor: default }
+#tracks-panel small, .queue-item > span, .queue-tools > span, .playlist-row > span { display: block; color: var(--muted); font-size: 13px }
+.queue-item small { margin-top: 5px }
+.queue-tools { flex-wrap: wrap }
+.queue-tools strong, .queue-tools label, .queue-item > div { flex: 1; min-width: 0 }
+.queue-list, .queue-group { display: grid; gap: 16px; grid-template-columns: minmax(0,1fr) }
+.queue-list p { margin: 12px 0; color: var(--muted) }
+.queue-group, .playlist-items { padding-top: 18px; border-top: 1px solid var(--line) }
+.playlist-items { margin-top: 24px }
+.queue-item { padding: 6px 0 }
+.playlist-items label { display: inline-flex; gap: 10px; align-items: center }
+.playlist-items input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--accent); margin: 0 }
+.playlist-items .queue-tools { margin-bottom: 16px }
+.playlist-row { display: grid; grid-template-columns: 18px 32px minmax(0,1fr) 40px; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line) }
+.playlist-row > span { text-align: center; font-variant-numeric: tabular-nums }
+.entry-info input { width: 100%; min-width: 0; border: 1px solid transparent; background: transparent; color: inherit; border-radius: 8px; padding: 5px; font-size: 15px; font-weight: 580; text-overflow: ellipsis }
+.entry-info input:enabled:is(:hover,:focus) { background: #f7f7f6; border-color: var(--line) }
+.entry-info small { padding-left: 6px }
+.playlist-row iframe { grid-column: 3; max-width: 480px }
+@media (max-width: 720px) {
+  .downloads-view #tracks-panel { border-radius: 22px; padding: 16px }
+  .downloads-heading { flex-wrap: wrap; margin-bottom: 16px; padding-bottom: 16px }
+  .downloads-heading .download-tabs { width: 100% }
+  .download-tabs button { font-size: 12px; padding: 10px 6px }
+  #tracks-panel .tracks-content:has(.video-preview) > :not(.video-preview) { grid-column: 1 }
+  .playlist-row { gap: 5px; grid-template-columns: 18px 20px minmax(0,1fr) 32px }
+  .playlist-row iframe { grid-column: 1/-1 }
+  .queue-tools strong { flex-basis: 100% }
+  .queue-item { flex-wrap: wrap }
+  .queue-item > div { flex-basis: 100% }
+}
+@media (max-width: 540px) {
+  #volume-track { width: 32px }
+  .top-header .header-actions { gap: 2px }
+  .top-header .header-actions:first-child :is(.icon-btn,.library-toggle) { width: 32px }
+}
+@media (max-width: 370px) {
+  .top-header .volume-range { display: none }
 }

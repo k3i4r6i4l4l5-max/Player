@@ -55,17 +55,30 @@ try {
  await page.goto('http://127.0.0.1:'+String(port).trim());
  await page.waitForSelector('#btn-play:enabled');
  const downloads = page.locator('#tracks-panel');
- let requestedTitle, requestedAlbum;
+ let requestedTitle, requestedAlbum, submitted, completedAt=0;
+ const jobs=[];
  await page.route('**/api/downloads/*', route => {
    const action = route.request().url().split('/').pop();
-   if (action === 'start') {
-     const data = route.request().postDataJSON();
+   const data=route.request().postDataJSON();
+   let json;
+   if(action==='queue'){
+     if (completedAt && Date.now()>completedAt) Object.assign(jobs[0],{state:'done',file:'test.mp3'});
+     json={jobs,paused:false};
+   } else if (action === 'start') {
      requestedAlbum = data.albumId;
      requestedTitle = data.title;
-   }
-   const json = action === 'preview' ? {title:'Test video',channel:'Test',duration:91,
-     url:'https://youtu.be/0123456789A',embedUrl:'about:blank',thumbnail:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>'}
-     : action === 'start' ? {id:'test',state:'loading'} : {state:'done',file:'test.mp3',albumId:requestedAlbum};
+     json={id:'test',state:'loading',batch:'single',albumId:data.albumId,title:data.title,format:'mp3'};
+     jobs.push(json);
+     completedAt=Date.now()+950;
+   } else if(action==='playlist'){
+     json={url:'https://www.youtube.com/playlist?list=PLdemo',title:'Demo playlist',known:{'0123456789A':['mp3']},
+       entries:['First','Second','Third','Unavailable'].map((title,i)=>({title,index:i+1,id:'0123456789'+'ABCD'[i],reason:i===3?'Недоступно':''}))};
+   } else if(action==='batch'){
+     submitted=data;
+     json={id:'entry',state:'queued',batch:'multi',albumId:requestedAlbum,format:'mp3',title:data.entries[0].title,playlistId:'PLdemo',playlistTitle:data.playlistTitle,count:1,skipped:0};
+     jobs.push(json);
+   } else json={title:'Test video',channel:'Test',duration:91,
+     url:'https://youtu.be/0123456789A',embedUrl:'about:blank',thumbnail:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>'};
    return route.fulfill({json});
  });
  await page.click('#tracks-open');
@@ -78,8 +91,15 @@ try {
  await page.waitForSelector('.drum-item-title:has-text("Example")');
  await page.click('.track-more');
  await page.click('#track-menu [data-action=move]');
+ const picker = page.locator('#move-target-album');
+ assert.equal(await page.locator('.move-tracks-form select').count(),0);
+ assert.equal(await picker.getByRole('radio').count(),3);
+ await picker.getByText('Second').click();
+ assert.ok(await picker.getByRole('radio',{name:/Second/}).isChecked());
+ const selectedAlbum = await picker.locator('input:checked').inputValue();
  await page.click('.move-tracks-form [type=submit]');
  await page.waitForSelector('.move-tracks-form',{state:'hidden'});
+ assert.equal(await page.inputValue('#library-album-select'),selectedAlbum);
  await page.click('#tracks-all');
  assert.equal(await page.locator('.drum-item').count(),2);
  await page.click('#download-open');
@@ -100,7 +120,7 @@ try {
  assert.equal(requestedTitle,'Мой трек');
  assert.equal(requestedAlbum,destination);
  assert.ok(await page.isDisabled('#download-album'));
- await page.click('#albums-back');
+ await page.click('#downloads-back');
  await downloads.locator('iframe').waitFor({state:'detached'});
  await page.click('#download-open');
  await downloads.getByText(/test\.mp3/).waitFor();
@@ -108,6 +128,29 @@ try {
  assert.equal(await page.inputValue('#library-album-select'),destination);
  await downloads.waitFor({state:'hidden'});
  await page.keyboard.press('Escape');
+ await page.click('#downloads-nav');
+ await page.fill('#download-url','https://youtube.com/watch?v=0123456789A&list=PLdemo');
+ await page.getByText('Весь плейлист').click();
+ await page.waitForSelector('.playlist-row');
+ assert.equal(await page.locator('.playlist-row input:checked').count(),2);
+ assert.equal(await page.locator('.playlist-row input[type=checkbox]:disabled').count(),2);
+ await page.getByLabel('Выбрать Third').uncheck();
+ await page.getByLabel('Название трека 2').fill('Edited');
+ await page.selectOption('#download-album','new');
+ assert.equal(await page.inputValue('#new-album-name'),'Demo playlist');
+ for(const width of [1280,390,320]){
+   await page.setViewportSize({width,height:800});
+   assert.ok(await downloads.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ }
+ await page.setViewportSize({width:1280,height:800});
+ await downloads.locator('.btn-primary').click();
+ await page.waitForSelector('.queue-group');
+ assert.equal(submitted.newAlbum.title,'Demo playlist');
+ assert.deepEqual(submitted.entries,[{id:'0123456789B',title:'Edited',displayTitle:'Second'}]);
+ await downloads.getByText('Проверить обновления').click();
+ await page.waitForSelector('.playlist-row');
+ assert.equal(await page.inputValue('#download-album'),destination);
+ await page.click('#downloads-nav');
  await page.unroute('**/api/downloads/*');
  await checkTags();
  await page.click('#btn-play');

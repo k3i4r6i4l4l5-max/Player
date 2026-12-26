@@ -1,4 +1,3 @@
-import { TracksPanel } from "./TracksPanel";
 import { LibraryHeader } from "./LibraryHeader";
 import { AlbumSettings } from "./AlbumSettings";
 import { AlbumGallery } from "./AlbumGallery";
@@ -14,7 +13,6 @@ export function Library() {
       inert
     >
       <LibraryHeader />
-      <TracksPanel />
       <div className="sidebar-content-scroll">
         <AlbumSettings />
         <AlbumGallery />

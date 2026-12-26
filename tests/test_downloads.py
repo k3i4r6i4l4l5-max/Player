@@ -85,3 +85,15 @@ class DownloadTests(unittest.TestCase):
                         self.assertEqual(track['originalTitle'], 'test')
                         self.assertEqual(track['videoId'], '0123456789A')
                         self.assertEqual(jobs.request('start', data)[0], 409)
+                    # Exercise the actual yt-dlp and ffmpeg pipeline with two local clips.
+                    code, queued = jobs.request('batch', dict(url='https://youtube.com/playlist?list=PLdemo',
+                        albumId=album_id, entries=[{'id': '0123456789' + key, 'title': key} for key in 'ABC']))
+                    self.assertEqual((code, queued['count'], queued['skipped']), (202, 2, 1))
+                    for _ in range(500):
+                        if not jobs.running:
+                            break
+                        time.sleep(.05)
+                    self.assertFalse(jobs.running)
+                    tracks = Library(library.root).album(album_id)['tracks']
+                    self.assertEqual([t['title'] for t in tracks[-2:]], ['B', 'C'])
+                    self.assertEqual([t['playlistId'] for t in tracks[-2:]], ['PLdemo', 'PLdemo'])

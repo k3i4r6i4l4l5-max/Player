@@ -33,7 +33,7 @@ export function bindGlass() {
   const surface = [1, 1, 1];
   // One moving lens per switch, including the CSS-only fallback.
   const buttons = document.querySelectorAll(
-    '.library-toggle, #library-action, #local-import, #tags-open, #manage-upload, .switch-lens'
+    '.library-toggle, #library-action, #local-import, #tags-open, #manage-upload, .move-cancel, .switch-lens'
   );
   for (const host of buttons) {
 

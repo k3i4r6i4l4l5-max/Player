@@ -5,6 +5,9 @@ import base64
 import copy
 import json
 import mimetypes
+import subprocess
+import time
+from http.client import HTTPConnection, HTTPException
 import os
 import re
 import shutil
@@ -22,10 +25,15 @@ MAX_UPLOAD = 512 * 1024 * 1024
 MAX_COVER = 640 * 1024
 AUDIO_EXTENSIONS = {'.mp3', '.wav', '.ogg', '.flac', '.m4a', '.aac', '.opus', '.webm'}
 DIST = ROOT / 'dist'
-UI_ASSETS = {'/', '/index.html'} | {
-    '/' + asset.relative_to(DIST).as_posix()
-    for asset in (DIST / 'assets').glob('*') if asset.is_file()
-}
+
+
+def ui_assets():
+    return {'/', '/index.html'} | {
+        '/' + asset.relative_to(DIST).as_posix()
+        for asset in (DIST / 'assets').glob('*') if asset.is_file()
+    }
+
+
 DEMO_ALBUMS = {
     ('CYBER VOID // VOL. 1', 'Void Synthesizer'),
     ('NEURAL HORIZON', 'Quantum Drone'),
@@ -61,11 +69,29 @@ class Library:
             return any(t.get('videoId') == key and t['format'] == fmt.upper()
                        for group in self.collections() for t in group['tracks'])
 
+    def download_keys(self):
+        with LOCK:
+            return {(t['videoId'], t['format'].lower()) for group in self.collections()
+                    for t in group['tracks'] if t.get('videoId')}
+
+    def create_playlist_album(self, data):
+        if not isinstance(data, dict):
+            raise ValueError('Укажите параметры альбома.')
+        with LOCK:
+            return self.create({k: data[k] for k in ('title', 'artist', 'cover') if k in data})['id']
+
     def add_download(self, path, metadata, collection):
         track_id = 'track_' + uuid.uuid4().hex
         track = dict(metadata, id=track_id, type='file', genre=collection.get('genre', ''), format=path.suffix[1:].upper(),
                      filename=path.name, originalName=path.name, url='/media/' + track_id)
-        collection['tracks'].insert(0, track)
+        tracks = collection['tracks']
+        if 'importBatch' in track:
+            # Retrying a failed item must not push it after its successors.
+            index = next((i for i, t in enumerate(tracks) if t.get('importBatch') == track['importBatch']
+                          and t['position'] > track['position']), len(tracks))
+            tracks.insert(index, track)
+        else:
+            tracks.insert(0, track)
         return track
 
     def register_download(self, output, metadata, album_id='loose'):
@@ -502,7 +528,7 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=str(DIST), **kwargs)
 
     def end_headers(self):
-        if getattr(self, 'path', '').partition('?')[0] in UI_ASSETS:
+        if getattr(self, 'path', '').partition('?')[0] in self.server.ui_assets:
             self.send_header('Cache-Control', 'no-store')
         super().end_headers()
 
@@ -517,6 +543,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
+        if path == '/api/instance':
+            return self.json_response(200, {'instance': self.server.instance})
         if path == '/api/library':
             with LOCK:
                 library = self.server.library
@@ -581,7 +609,7 @@ class Handler(SimpleHTTPRequestHandler):
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     pass
             return
-        if path not in UI_ASSETS:
+        if path not in self.server.ui_assets:
             return self.send_error(404)
         if path == '/':
             self.path = '/index.html'
@@ -598,10 +626,11 @@ class Handler(SimpleHTTPRequestHandler):
             length = int(self.headers.get('Content-Length', '0'))
             route = urlsplit(self.path)
             if route.path.startswith('/api/downloads/'):
-                if not 0 < length <= 8192:
+                limit = 8 * 1024 * 1024 if route.path == '/api/downloads/batch' else 8192
+                if not 0 < length <= limit:
                     raise ValueError('Invalid request size')
                 data = json.loads(self.rfile.read(length))
-                if route.path == '/api/downloads/start' and isinstance(data, dict):
+                if route.path in ('/api/downloads/start', '/api/downloads/batch') and isinstance(data, dict):
                     with LOCK:
                         if not self.server.library.collection(data.get('albumId', 'loose')):
                             raise ValueError('Альбом не найден. Обновите список альбомов.')
@@ -653,36 +682,121 @@ class PlayerServer(ThreadingHTTPServer):
 
 
 def make_server(port=8765, library_root=None, *, fallback=False):
-    for candidate in range(port, min(65536, port + (20 if fallback else 1))):
+    if not 0 <= port <= 65535:
+        raise ValueError('Port must be between 0 and 65535')
+    candidates = [port]
+    if fallback and port:
+        candidates.extend(range(port + 1, min(65536, port + 20)))
+        candidates.append(0)  # Let the OS choose and bind a free port atomically.
+    for candidate in candidates:
         try:
             server = PlayerServer(('127.0.0.1', candidate), Handler)
             break
         except OSError as error:
-            if error.errno != errno.EADDRINUSE or not fallback:
+            unavailable = error.errno == errno.EADDRINUSE or getattr(error, 'winerror', None) == 10013
+            if not fallback or not candidate or not unavailable:
                 raise
     else:
         raise OSError('No available player port')
+    server.ui_assets = ui_assets()
+    server.instance = uuid.uuid4().hex
     server.library = Library(library_root or ROOT / 'library')
     server.downloads = Downloads(server.library.track_dir(server.library.loose),
-                                 server.library.register_download, server.library.has_download)
+                                 server.library.register_download, server.library.has_download,
+                                 server.library.create_playlist_album, server.library.download_keys)
     return server
+
+
+def try_lock(handle):
+    # The OS releases this lock even when the console is closed abruptly.
+    handle.seek(0)
+    try:
+        if os.name == 'nt':
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as error:
+        if error.errno in (errno.EACCES, errno.EAGAIN):
+            return False
+        raise
+    return True
+
+
+def running_port(marker):
+    try:
+        info = json.loads(marker.read_text(encoding='utf-8'))
+        port = info['port']
+        if not isinstance(port, int) or not 1 <= port <= 65535:
+            return None
+        connection = HTTPConnection('127.0.0.1', port, timeout=1)
+        try:
+            connection.request('GET', '/api/instance')
+            response = connection.getresponse()
+            if response.status == 200 and json.loads(response.read(256))['instance'] == info['instance']:
+                return port
+        finally:
+            connection.close()
+    except (OSError, HTTPException, ValueError, TypeError, KeyError):
+        pass
+    return None
+
+
+def build_player():
+    npm = shutil.which('npm.cmd' if os.name == 'nt' else 'npm')
+    if not npm:
+        raise SystemExit('Install Node.js and npm first.')
+    vite = 'vite.cmd' if os.name == 'nt' else 'vite'
+    if not (ROOT / 'node_modules' / '.bin' / vite).exists():
+        subprocess.run([npm, 'ci', '--no-audit', '--no-fund'], cwd=ROOT, check=True)
+    subprocess.run([npm, 'run', 'build'], cwd=ROOT, check=True)
+
+
+def show_player(port, launch_browser):
+    url = f'http://127.0.0.1:{port}'
+    print(f'Lado: {url}', flush=True)
+    if launch_browser:
+        webbrowser.open(f'{url}/?v={time.time_ns()}')
+
+
+def launch(args):
+    root = ROOT / 'library'
+    root.mkdir(exist_ok=True)
+    marker = root / '.lado.json'
+    with (root / '.lado.lock').open('a+b') as handle:
+        deadline = time.monotonic() + 120
+        while not try_lock(handle):
+            port = running_port(marker)
+            if port:
+                print('Lado is already running.')
+                show_player(port, args.open)
+                return
+            if time.monotonic() >= deadline:
+                raise SystemExit('Lado is starting or unresponsive. Check the original console.')
+            time.sleep(.3)
+        marker.unlink(missing_ok=True)
+        if args.build:
+            build_player()
+        if args.open and not (DIST / 'index.html').is_file():
+            raise SystemExit('Run npm run build first.')
+        with make_server(args.port, root, fallback=args.auto_port) as server:
+            Library.atomic_json(marker, dict(port=server.server_port, instance=server.instance))
+            try:
+                show_player(server.server_port, args.open)
+                print(f'Library: {root}\nCtrl+C to stop', flush=True)
+                server.serve_forever()
+            finally:
+                marker.unlink(missing_ok=True)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--open', action='store_true')
-    parser.add_argument('--auto-port', action='store_true')
-    args = parser.parse_args()
-    if not (DIST / 'index.html').is_file() and args.open:
-        parser.error('Run npm run build first.')
-    with make_server(args.port, fallback=args.auto_port) as server:
-        url = f'http://127.0.0.1:{server.server_port}'
-        print(f'Lado: {url}\nLibrary: {ROOT / "library"}\nCtrl+C to stop', flush=True)
-        if args.open:
-            revision = (DIST / 'index.html').stat().st_mtime_ns
-            webbrowser.open(f'{url}/?v={revision}')
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+    parser.add_argument('--build', action='store_true')
+    parser.add_argument('--auto-port', action=argparse.BooleanOptionalAction, default=True)
+    try:
+        launch(parser.parse_args())
+    except KeyboardInterrupt:
+        pass

@@ -8,6 +8,13 @@ export function Header() {
         <Volume />
 
         <AudioOptions />
+        <button type="button" className="library-toggle" id="downloads-nav" aria-label="Загрузки"
+          title="Загрузки" aria-controls="tracks-panel" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+          </svg>
+          <span>Загрузки</span>
+        </button>
       </div>
 
       <div className="brand-section">
