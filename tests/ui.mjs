@@ -55,13 +55,17 @@ try {
  await page.goto('http://127.0.0.1:'+String(port).trim());
  await page.waitForSelector('#btn-play:enabled');
  const downloads = page.locator('#tracks-panel');
- let requestedTitle;
+ let requestedTitle, requestedAlbum;
  await page.route('**/api/downloads/*', route => {
    const action = route.request().url().split('/').pop();
-   if (action === 'start') requestedTitle = route.request().postDataJSON().title;
+   if (action === 'start') {
+     const data = route.request().postDataJSON();
+     requestedAlbum = data.albumId;
+     requestedTitle = data.title;
+   }
    const json = action === 'preview' ? {title:'Test video',channel:'Test',duration:91,
      url:'https://youtu.be/0123456789A',embedUrl:'about:blank',thumbnail:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>'}
-     : action === 'start' ? {id:'test',state:'loading'} : {state:'done',file:'test.mp3'};
+     : action === 'start' ? {id:'test',state:'loading'} : {state:'done',file:'test.mp3',albumId:requestedAlbum};
    return route.fulfill({json});
  });
  await page.click('#tracks-open');
@@ -88,15 +92,20 @@ try {
  await page.fill('#download-title','Мой трек');
  await downloads.locator('.download-cover').click();
  await downloads.locator('iframe').waitFor();
- await downloads.locator('select').selectOption('mp3');
+ assert.equal(await page.inputValue('#download-album'),'loose');
+ const [destination] = await page.selectOption('#download-album',{label:'Second'});
+ await downloads.getByLabel('Формат аудио').selectOption('mp3');
  await downloads.locator('.btn-primary').click();
  await downloads.locator('progress').waitFor();
  assert.equal(requestedTitle,'Мой трек');
+ assert.equal(requestedAlbum,destination);
+ assert.ok(await page.isDisabled('#download-album'));
  await page.click('#albums-back');
  await downloads.locator('iframe').waitFor({state:'detached'});
  await page.click('#download-open');
  await downloads.getByText(/test\.mp3/).waitFor();
- await page.keyboard.press('Escape');
+ await downloads.getByText('Перейти в «Second» →').click();
+ assert.equal(await page.inputValue('#library-album-select'),destination);
  await downloads.waitFor({state:'hidden'});
  await page.keyboard.press('Escape');
  await page.unroute('**/api/downloads/*');

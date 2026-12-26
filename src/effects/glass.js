@@ -31,7 +31,10 @@ export function bindGlass() {
   if (!engine) return;
   const {stepSpring, SPRINGS} = window.PlayerGlass;
   const surface = [1, 1, 1];
-  const buttons = document.querySelectorAll('.library-toggle, #library-action');
+  // One moving lens per switch, including the CSS-only fallback.
+  const buttons = document.querySelectorAll(
+    '.library-toggle, #library-action, #local-import, #tags-open, #manage-upload, .switch-lens'
+  );
   for (const host of buttons) {
 
     const canvas = document.createElement('canvas');
@@ -41,11 +44,12 @@ export function bindGlass() {
     host.classList.add('glass-host');
     const hover = {x: 0, v: 0};
     let over = false;
+    const target = host.closest('nav, .tag-modes') || host;
     const view = {
       canvas, ctx: canvas.getContext('2d'), dirty: true, visible: true, button: true,
       step(dt, reducedMotion) {
-        const target = over && !reducedMotion && !host.disabled ? 1 : 0;
-        return stepSpring(hover, target, SPRINGS.hoverX, dt);
+        const lift = !reducedMotion && (over || target.matches(':focus-visible')) && !host.disabled ? 1 : 0;
+        return stepSpring(hover, lift, SPRINGS.hoverX, dt);
       },
       lens() {
         const w = host.clientWidth, h = host.clientHeight;
@@ -69,8 +73,10 @@ export function bindGlass() {
       view.dirty = true;
       engine.wake();
     }
-    host.addEventListener('pointerenter', e => { over = e.pointerType !== 'touch'; refresh(); });
-    host.addEventListener('pointerleave', () => { over = false; refresh(); });
+    target.addEventListener('pointerenter', e => { over = e.pointerType !== 'touch'; refresh(); });
+    target.addEventListener('pointerleave', () => { over = false; refresh(); });
+    target.addEventListener('focusin', refresh);
+    target.addEventListener('focusout', refresh);
     new ResizeObserver(refresh).observe(host);
     reduced.addEventListener('change', refresh);
     engine.add(view);

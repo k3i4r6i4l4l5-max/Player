@@ -61,6 +61,7 @@ export function LibraryHeader() {
         </button>
       </div>
       <nav className="sidebar-nav-menu" aria-label="Разделы медиатеки">
+        <i className="switch-lens" aria-hidden="true" />
         <button
           type="button"
           className="sidebar-tab-btn"
@@ -79,6 +80,7 @@ export function LibraryHeader() {
         </button>
       </nav>
       <nav className="tracks-filters" aria-label="Состав списка">
+        <i className="switch-lens" aria-hidden="true" />
         <button type="button" id="tracks-all" aria-pressed="true">Все треки <span /></button>
         <button type="button" id="tracks-loose" aria-pressed="false">Без альбома <span /></button>
       </nav>

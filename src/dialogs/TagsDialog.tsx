@@ -19,6 +19,7 @@ export function TagsDialog() {
         </div>
         <p className="tag-track-title" id="tag-track-title" hidden></p>
         <div className="tag-modes" role="group" aria-label="Управление тегами">
+        <i className="switch-lens" aria-hidden="true" />
           <button type="button" id="tag-add-mode" aria-pressed="true">Добавить тег</button>
           <button type="button" id="tag-edit-mode" aria-pressed="false">Редактировать тег</button>
         </div>

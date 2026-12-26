@@ -78,6 +78,17 @@ class LibraryIntegrationTests(unittest.TestCase):
         self.assertEqual(album['description'], 'Session')
         self.assertEqual(album['tracks'], [])
 
+    def test_download_destination_removed(self):
+        library = self.server.library
+        album_id = library.create({'title': 'Temporary'})['id']
+        library.delete_album(album_id)
+        self.assertEqual(self.request('/api/downloads/start', {'albumId': album_id})[0], 400)
+        output = library.root / 'test.mp3'
+        output.write_bytes(b'audio')
+        track, destination = library.register_download(output, {'title': 'Fallback'}, album_id)
+        self.assertEqual(destination, 'loose')
+        self.assertEqual(library.media(track['id']).read_bytes(), b'audio')
+
     def test_unassigned_tracks(self):
         library = self.server.library
         folder = library.root / 'downloads'

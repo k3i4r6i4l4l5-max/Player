@@ -131,7 +131,8 @@ class Downloads:
                 return 409, {'error': 'Файл уже загружен.'}
             if len(self.jobs) >= 100:
                 self.jobs.pop(next(iter(self.jobs)))
-            job = dict(id=uuid.uuid4().hex, videoId=key, format=fmt, state='loading', title=title.strip())
+            job = dict(id=uuid.uuid4().hex, videoId=key, format=fmt, state='loading',
+                       title=title.strip(), albumId=data.get('albumId', 'loose'))
             self.jobs[job['id']] = job
             threading.Thread(target=self.run, args=(job,), daemon=True).start()
             return 202, job.copy()
@@ -167,13 +168,15 @@ class Downloads:
                 artist = result.get('channel') or result.get('uploader') or ''
                 tag_audio(output, title, artist)
                 if self.register:
-                    track = self.register(output, dict(title=title, originalTitle=original, videoId=key,
-                                          artist=artist, duration=result.get('duration') or 0))
+                    metadata = dict(title=title, originalTitle=original, videoId=key,
+                                    artist=artist, duration=result.get('duration') or 0)
+                    track, album_id = self.register(output, metadata, job['albumId'])
                     filename = track['filename']
                 else:
+                    album_id = 'loose'
                     target = available_path(self.root, title, fmt)
                     output.rename(target)
                     filename = target.name
-            update(state='done', file=filename, title=title)
+            update(state='done', file=filename, title=title, albumId=album_id)
         except Exception:
             update(state='error', error='Не удалось загрузить или преобразовать аудио.')

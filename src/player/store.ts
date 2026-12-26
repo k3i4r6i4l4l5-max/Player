@@ -24,6 +24,7 @@ declare global {
 export const audio = new window.AudioEngine();
 const audibleVolume = () => (audio.isMuted ? 0 : audio.volume);
 export const usePlayer = create(() => ({
+  albums: [] as {id: string; title: string; artist?: string}[],
   trackId: "",
   title: "Выберите трек в медиатеке",
   artist: "",

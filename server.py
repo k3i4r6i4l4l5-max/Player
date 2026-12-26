@@ -61,26 +61,31 @@ class Library:
             return any(t.get('videoId') == key and t['format'] == fmt.upper()
                        for group in self.collections() for t in group['tracks'])
 
-    def add_download(self, path, metadata):
+    def add_download(self, path, metadata, collection):
         track_id = 'track_' + uuid.uuid4().hex
-        track = dict(metadata, id=track_id, type='file', genre='', format=path.suffix[1:].upper(),
+        track = dict(metadata, id=track_id, type='file', genre=collection.get('genre', ''), format=path.suffix[1:].upper(),
                      filename=path.name, originalName=path.name, url='/media/' + track_id)
-        self.loose['tracks'].insert(0, track)
+        collection['tracks'].insert(0, track)
         return track
 
-    def register_download(self, output, metadata):
+    def register_download(self, output, metadata, album_id='loose'):
         with LOCK:
-            folder = self.track_dir(self.loose)
+            # The album may have been deleted while the worker was running.
+            collection = self.collection(album_id) or self.loose
+            folder = self.track_dir(collection)
+            folder.mkdir(parents=True, exist_ok=True)
             target = available_path(folder, metadata['title'], output.suffix[1:])
             output.rename(target)
-            track = self.add_download(target, metadata)
+            track = self.add_download(target, metadata, collection)
             try:
+                self.save_album_metadata(collection)
                 self.save_index()
             except Exception:
-                self.loose['tracks'].remove(track)
+                collection['tracks'].remove(track)
                 target.rename(output)
+                self.save_album_metadata(collection)
                 raise
-            return track
+            return track, collection['id']
 
     def index_downloads(self):
         # Earlier releases stored downloads as <videoId>.<format> without metadata.
@@ -93,7 +98,7 @@ class Library:
             metadata = dict(title=path.stem, artist='', duration=0)
             if re.fullmatch(r'[A-Za-z0-9_-]{11}', path.stem):
                 metadata['videoId'] = path.stem
-            self.add_download(path, metadata)
+            self.add_download(path, metadata, self.loose)
         if previous != len(self.loose['tracks']):
             self.save_index()
 
@@ -596,6 +601,10 @@ class Handler(SimpleHTTPRequestHandler):
                 if not 0 < length <= 8192:
                     raise ValueError('Invalid request size')
                 data = json.loads(self.rfile.read(length))
+                if route.path == '/api/downloads/start' and isinstance(data, dict):
+                    with LOCK:
+                        if not self.server.library.collection(data.get('albumId', 'loose')):
+                            raise ValueError('Альбом не найден. Обновите список альбомов.')
                 return self.json_response(*self.server.downloads.request(
                     route.path[len('/api/downloads/'):], data))
             with LOCK:

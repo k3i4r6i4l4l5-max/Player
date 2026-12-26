@@ -43,18 +43,20 @@ export function Volume() {
           <path d="m15 9 6 6m0-6-6 6" />
         </svg>
       </button>
-      <input
-        type="range"
-        className="slider"
-        id="volume-track"
-        min="0"
-        max="1"
-        step="0.01"
-        value={volume}
-        style={{ "--level": volume * 100 + "%" } as React.CSSProperties}
-        onChange={(e) => changeVolume(e.target.valueAsNumber)}
-        aria-label="Громкость"
-      />
+      <div className="volume-range" style={{ "--level": volume * 100 + "%" } as React.CSSProperties}>
+        <input
+          type="range"
+          className="slider"
+          id="volume-track"
+          min="0"
+          max="1"
+          step="0.01"
+          value={volume}
+          onChange={(e) => changeVolume(e.target.valueAsNumber)}
+          aria-label="Громкость"
+        />
+        <span className="volume-readout" aria-hidden="true">{Math.round(volume * 100)}%</span>
+      </div>
     </div>
   );
 }

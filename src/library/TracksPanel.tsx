@@ -11,6 +11,7 @@ type Video = {
 };
 type Job = {
   id: string;
+  albumId: string;
   state: "loading" | "converting" | "done" | "error";
   total?: number;
   downloaded?: number;
@@ -40,6 +41,8 @@ export function TracksPanel() {
   const [video, setVideo] = useState<Video>();
   const [playing, setPlaying] = useState(false);
   const [format, setFormat] = useState('m4a');
+  const albums = usePlayer(state => state.albums);
+  const [albumId, setAlbumId] = useState('loose');
   const [job, setJob] = useState<Job>();
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
@@ -47,6 +50,8 @@ export function TracksPanel() {
   const [retry, setRetry] = useState(0);
   const active = job?.state === 'loading' || job?.state === 'converting';
   const busy = starting || active;
+  const destination = albums.find(album => album.id === (job?.state === 'done' ? job.albumId : albumId));
+  const destinationName = destination?.title || 'Без альбома';
 
   useEffect(() => {
     const section = panel.current!;
@@ -90,7 +95,7 @@ export function TracksPanel() {
   const status = active ? 'loading' : job?.state;
   useEffect(() => {
     if (status) panel.current?.dispatchEvent(new CustomEvent('download-state', {
-      detail: {state: status, title: job?.title || title}
+      detail: {state: status, title: job?.title || title, albumId: job?.albumId}
     }));
   }, [status]);
 
@@ -109,7 +114,9 @@ export function TracksPanel() {
     setStarting(true);
     setError('');
     try {
-      setJob(await request<Job>('start', {url: video.url, format, title: title.trim()}));
+      setJob(await request<Job>('start', {
+        url: video.url, format, title: title.trim(), albumId: destination?.id || 'loose'
+      }));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -122,8 +129,15 @@ export function TracksPanel() {
       <div className="tracks-content">
         <div className="form-group">
           <label htmlFor="download-url">Ссылка на видео YouTube</label>
-          <input id="download-url" type="url" placeholder="https://youtu.be/…" value={url}
-            disabled={busy} autoComplete="off" onChange={event => changeUrl(event.target.value)} />
+          <div className="link-field">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+              <path d="M10 13.5a4 4 0 0 0 6 0l4-4a4 4 0 0 0-5.7-5.7L12 6M14 10.5a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 5.7 5.7L12 18"/>
+            </svg>
+            <input id="download-url" type="url" placeholder="https://youtu.be/…" value={url}
+              disabled={busy} autoComplete="off" onChange={event => changeUrl(event.target.value)} />
+            {url && !busy && <button className="icon-btn" type="button" aria-label="Очистить ссылку"
+              onClick={() => { changeUrl(''); document.getElementById('download-url')?.focus(); }}>×</button>}
+          </div>
         </div>
         {checking && <span role="status">Получаем данные видео…</span>}
         {video && <>
@@ -137,7 +151,7 @@ export function TracksPanel() {
                   setPlaying(true);
                 }}>
                 <img src={video.thumbnail} alt="" />
-                {video.embedUrl && <span>▶</span>}
+                {video.embedUrl && <span><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg></span>}
               </button>}
             <div className="download-details">
               <strong>{video.title}</strong>
@@ -155,6 +169,18 @@ export function TracksPanel() {
               placeholder={video.title} onChange={event => setTitle(event.target.value)} />
           </div>
         </>}
+        <div className="form-group">
+          <label htmlFor="download-album">Сохранить в альбом</label>
+          <select id="download-album" value={destination?.id || 'loose'}
+            disabled={busy || job?.state === 'done'} onChange={event => setAlbumId(event.target.value)}>
+            <option value="loose">Без альбома</option>
+            {albums.map(album => (
+              <option key={album.id} value={album.id}>
+                {album.title}{album.artist && ' · ' + album.artist}
+              </option>
+            ))}
+          </select>
+        </div>
         <div className="download-actions">
           <select aria-label="Формат аудио" disabled={busy} value={format}
             onChange={event => { setFormat(event.target.value); setJob(undefined); setError(''); }}>
@@ -166,13 +192,16 @@ export function TracksPanel() {
               job?.state === 'converting' ? 'Конвертация…' : job?.state === 'done' ? 'Сохранено' : 'Скачать аудио'}
           </button>
         </div>
-        {active && <progress aria-label="Загрузка аудио" max={job.total || 1}
-          value={job.total && job.state === 'loading' ? job.downloaded : undefined} />}
+        {active && <div className="download-meter">
+          <progress aria-label="Загрузка аудио" max={job.total || 1}
+          value={job.total && job.state === 'loading' ? job.downloaded : undefined} />
+          {!!job.total && job.state === 'loading' && <span>{Math.min(100, Math.round(100 * (job.downloaded || 0) / job.total))}%</span>}
+        </div>}
         <p className="tracks-location" role="status">
           {job?.state === 'done' ? <>Сохранено · {job.file}<br />
-            <button type="button" onClick={() => panel.current?.dispatchEvent(new Event('show-downloads'))}>
-              Перейти в «Без альбома» →
-            </button></> : 'Трек появится в разделе «Без альбома».'}
+            <button type="button" onClick={() => panel.current?.dispatchEvent(new CustomEvent('show-downloads', {detail: job.albumId}))}>
+              Перейти в «{destinationName}» →
+            </button></> : destination ? 'Трек появится в альбоме «' + destinationName + '».' : 'Трек появится в разделе «Без альбома».'}
         </p>
         {job?.state === 'done' && <button type="button" className="btn-secondary" onClick={() => {
           changeUrl('');

@@ -48,6 +48,7 @@ class DownloadTests(unittest.TestCase):
                 stack.callback(source.shutdown)
                 library = Library(root / 'library')
                 library.bootstrap([])
+                album_id = library.create({'title': 'Demo'})['id']
                 jobs = downloads.Downloads(library.root / 'downloads', library.register_download, library.has_download)
                 opts = downloads.options()
                 opts.update(allowed_extractors=['generic'], proxy='')
@@ -56,6 +57,7 @@ class DownloadTests(unittest.TestCase):
                     for fmt in downloads.FORMATS:
                         data = dict(format=fmt, url='https://youtu.be/0123456789A')
                         if fmt == 'mp3':
+                            data['albumId'] = album_id
                             data['title'] = 'Мой трек: тест'
                         status, job = jobs.request('start', data)
                         self.assertEqual(status, 202, job)
@@ -65,13 +67,20 @@ class DownloadTests(unittest.TestCase):
                                 break
                             time.sleep(.05)
                         self.assertEqual(job['state'], 'done', job)
-                        self.assertGreater((jobs.root / job['file']).stat().st_size, 0)
+                        self.assertEqual(job['albumId'], data.get('albumId', 'loose'))
+                        restored = Library(library.root)
+                        collection = restored.collection(job['albumId'])
+                        track = collection['tracks'][0]
+                        path = restored.track_dir(collection) / job['file']
+                        self.assertGreater(path.stat().st_size, 0)
+                        if fmt == 'mp3':
+                            self.assertFalse(restored.loose['tracks'])
+                            self.assertFalse((jobs.root / job['file']).exists())
                         from mutagen import File
                         expected = data.get('title', 'test')
                         self.assertEqual(job['title'], expected)
                         self.assertEqual(job['file'], expected.replace(':', '_') + '.' + fmt)
-                        self.assertEqual(File(jobs.root / job['file'], easy=True)['title'], [expected])
-                        track = Library(library.root).loose['tracks'][0]
+                        self.assertEqual(File(path, easy=True)['title'], [expected])
                         self.assertEqual(track['title'], expected)
                         self.assertEqual(track['originalTitle'], 'test')
                         self.assertEqual(track['videoId'], '0123456789A')

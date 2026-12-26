@@ -217,13 +217,14 @@ export async function bindLibrary(audioEngine) {
   }
   byId('tracks-all').onclick = () => filterTracks('');
   byId('tracks-loose').onclick = () => filterTracks('loose');
-  tracksPanel.addEventListener('show-downloads', () => {
+  tracksPanel.addEventListener('show-downloads', event => {
     showDownloads(false);
-    filterTracks('loose');
-    byId('tracks-loose').focus();
+    const id = audioEngine.getAlbum(event.detail)?.id || '';
+    filterTracks(id);
+    (id === 'loose' ? byId('tracks-loose') : albumSelect).focus();
   });
   tracksPanel.addEventListener('download-state', async event => {
-    const {state, title} = event.detail;
+    const {state, title, albumId} = event.detail;
     downloadOpen.querySelector('span').textContent = state === 'loading' ? 'Загрузка…' : 'Скачать треки';
     if (state !== 'done') return;
     try {
@@ -233,7 +234,7 @@ export async function bindLibrary(audioEngine) {
       library.applyResult(data);
       if (!managing()) renderCurrentSidebarView();
       if (!usePlayer.getState().trackId) updateTrackUI(audioEngine.getCurrentTrack());
-      showToast('Сохранено в «Без альбома» · ' + title);
+      showToast('Сохранено в «' + (audioEngine.getAlbum(albumId)?.title || 'Без альбома') + '» · ' + title);
     } catch {
       showToast('Файл сохранён. Обновите страницу для синхронизации.');
     }
@@ -331,6 +332,8 @@ export async function bindLibrary(audioEngine) {
 
   function updateLibraryTools() {
     const albums = audioEngine.albums;
+    if (usePlayer.getState().albums !== albums) usePlayer.setState({albums});
+    downloadOpen.disabled = !libraryReady;
     const tracksTab = currentSidebarTab === 'tracks';
     const target = audioEngine.getAlbum(selectedLibraryAlbumId);
     const loose = audioEngine.loose;
